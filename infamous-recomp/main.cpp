@@ -33,6 +33,7 @@
 #ifndef _WIN32
 #include <sys/mman.h>
 #endif
+#include "port_region.h"
 #include "ppu_recomp.h"
 
 /* The Win32 names -- Sleep, GetTickCount64, CreateThread, InterlockedIncrement,
@@ -199,7 +200,7 @@ static DWORD WINAPI frame_clock(LPVOID)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
     const char* title = getenv("PS3_TITLE");
-    if (!title || !*title) title = "inFamous (BCES00220)";
+    if (!title || !*title) title = RGN("inFamous (BCES00220)", "inFamous (BCUS98119)");
 
     int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
     fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
@@ -956,7 +957,7 @@ int main(int argc, char** argv)
     /* SP Movie Player pool handshake (func_0018621C) waits on its lwcond once,
      * without a predicate loop -> those two waits must really block until the
      * main thread signals. */
-    set_default_env("PS3_LWCOND_STRICT_LR", "18631C,18638C");
+    set_default_env("PS3_LWCOND_STRICT_LR", RGN("18631C,18638C", "186484,1864F4"));
     /* Run the interpreted Bink worker as a persistent SPU thread (boot once,
      * resume at its receive-event wait) instead of re-booting it per frame.
      * RD_SPU_PERSIST=0 reverts. */

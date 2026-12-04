@@ -10,6 +10,7 @@
  * Define PS3RECOMP_PAD_USE_SDL2 to force SDL2 backend on Windows.
  */
 
+#include "port_region.h"
 #include <time.h>
 #include "cellPad.h"
 #include <stdio.h>
@@ -243,7 +244,7 @@ void ps3_pad_rstick_read(u32 site, u32 which, u32 kind)
 {
     if (!which) return;
     InterlockedIncrement(&s_rs_reads);
-    if (site == 0x73FECu) InterlockedIncrement(&s_rs_n73);
+    if (site == RGN(0x73FECu, 0x73FCCu)) InterlockedIncrement(&s_rs_n73);
     else { InterlockedIncrement(&s_rs_n85); InterlockedIncrement(&s_rs_kind[kind < 7u ? kind : 7u]); }
 }
 static void pad_mouse_lstick(u32 ctrl, long dx, long dy, double dt, int captured)
@@ -348,7 +349,7 @@ void ps3_pad_mouse_inject(u32 ctrl)
     { static int s_md = -1; static unsigned long long s_mt = 0; static int s_n = 0; static int s_inv_prev = -1;
       if (s_md < 0) s_md = pad_envi("PAD_MOUSE_DIAG", 1);
       if (s_md) {
-          const u32 pool = vm_read32(0x0078BFC0u - 0x7DC0u), g = pool ? vm_read32(pool - 0x7FB4u) : 0;
+          const u32 pool = vm_read32(RGN(0x0078BFC0u, 0x0078BF78u) - 0x7DC0u), g = pool ? vm_read32(pool - 0x7FB4u) : 0;
           const int inv = g ? (int)((vm_read8(g + 0xB0) ? 1 : 0) | (vm_read8(g + 0xB1) ? 2 : 0)) : -1;
           union { u32 u; float f; } px, py; px.u = vm_read32(ctrl + 0x10); py.u = vm_read32(ctrl + 0x14);
           const unsigned long long now = GetTickCount64();

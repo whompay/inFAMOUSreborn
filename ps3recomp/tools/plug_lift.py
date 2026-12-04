@@ -32,9 +32,10 @@ CTX_RESTORE = bytes.fromhex(''.join('30ff%02x%02x' % (0x38 + 2 * r, r) for r in 
 # v138: the SAVE variant pm_wwsjob's 0xA2C path generates in the same place (stqa $0..$75; bi $79): play137 showed
 # 0x3FEC0 still interpreted ~0.5 s / 10 s with the restore variant lifted -> both are lifted, the bytes decide.
 CTX_SAVE = bytes.fromhex(''.join('20ff%02x%02x' % (0x38 + 2 * r, r) for r in range(76)) + '35002780')
+PM_FILE_BASE = int(os.environ.get('PLUG_PM_FILE_BASE', '0x68C380'), 16)   # US disc: 0x68BE80
 FIXED = [
     # (name, LS org, bytes-source, extra starts)
-    ('pmA2C', 0xA2C, ('eboot', 0x68C380 + 0xA2C, 0x64), ()),
+    ('pmA2C', 0xA2C, ('eboot', PM_FILE_BASE + 0xA2C, 0x64), ()),
     ('ctxrest', 0x3FEC0, ('const', None, None), ()),
     ('ctxsave', 0x3FEC0, ('const2', None, None), ()),
 ]
