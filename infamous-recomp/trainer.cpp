@@ -12,6 +12,7 @@
  * Threading: the overlay calls row/status/hud/change on the render thread; they only read guest memory or set
  * atomics.  Every write and every guest call happens in trainer_tick() on the game's main PPU thread.
  */
+#include "port_region.h"
 #include "trainer.h"
 #include "rsx_ui_trainer.h"
 #include "ppu_recomp.h"
@@ -60,8 +61,8 @@ constexpr uint32_t kOffTeam       = 0x8ACu, kOffRel = 0x8C0u;
 constexpr uint32_t kCharList      = 0x007BA070u;
 constexpr uint32_t kCharEntrySize = 12u;
 constexpr int      kCharMax       = 64;
-constexpr uint32_t kModifyHealth  = 0x002AF108u;
-constexpr uint32_t kTitleToc      = 0x0078BFC0u;
+constexpr uint32_t kModifyHealth  = RGN(0x002AF108u, 0x002AF0C8u);
+constexpr uint32_t kTitleToc      = RGN(0x0078BFC0u, 0x0078BF78u);
 
 /* ---- guest memory helpers ------------------------------------------------------------------------------------- */
 inline bool  heap_ptr(uint32_t p)  { return p >= 0x10000000u && p < 0xC0000000u && (p & 3u) == 0; }
@@ -133,7 +134,7 @@ void guest_modify_health(uint32_t obj, float delta)
     void (*saved_tramp)(void*) = g_trampoline_fn;
     g_trampoline_fn = 0;
     g_active_ctx = &ctx;
-    func_002AF108(&ctx);
+    RGN(func_002AF108, func_002AF0C8)(&ctx);
     while (g_trampoline_fn) { void (*tf)(void*) = g_trampoline_fn; g_trampoline_fn = 0; tf(&ctx); }
     g_active_ctx = caller;
     g_trampoline_fn = saved_tramp;
@@ -173,7 +174,7 @@ void guest_call1(void (*fn)(ppu_context*), uint32_t cia, uint32_t a3)
  * (The old A-D OnDisable test: A = obj+0x120 is his collision -- he fell through the world; B/C/D did nothing.) */
 constexpr uint32_t kOffDrawSlot   = 0x100u, kOffShadowSlot = 0x108u;
 constexpr uint32_t kDrawListLo    = 0x4828u, kShadowListLo  = 0x4800u;   /* header = base + 0x10000 - this */
-constexpr uint32_t kRefreshEntity = 0x0027FC18u;
+constexpr uint32_t kRefreshEntity = RGN(0x0027FC18u, 0x0027FDA0u);
 std::atomic<int> g_hide_cole{0};
 
 uint32_t entity_list_header(uint32_t lo)
@@ -221,7 +222,7 @@ constexpr uint32_t kOffBones = 0xF8u, kOffBoneN = 0xFCu, kOffPalStamp = 0x234u, 
 constexpr uint32_t kOffAnim = 0x160u, kOffQuat = 0x80u, kOffMtx = 0xB0u, kOffMtxT = 0xE0u, kOffScale = 0x70u;
 constexpr uint32_t kOffPhysPos = 0x220u, kOffModelInst = 0x18u, kModelInstId = 0x28u, kOffCollList = 0x120u;
 constexpr uint32_t kClassPed = 0x0072A9D8u, kClassEnemy = 0x0072A770u;
-constexpr uint32_t kCollOff = 0x00200568u, kCollOn = 0x00203008u;
+constexpr uint32_t kCollOff = RGN(0x00200568u, 0x00200700u), kCollOn = RGN(0x00203008u, 0x002031A0u);
 constexpr int      kMaxBones = 320;
 constexpr float    kModelRange = 6000.0f;        /* cm */
 constexpr int      kBindTries = 180;             /* ticks to wait for two agreeing palette samples */
@@ -438,7 +439,7 @@ uint32_t pick_standin(uint32_t cole, int k)
 void standin_release(const char* why)
 {
     if (s_si) {
-        if (s_si_coll_off && actor_ok(s_si)) guest_call1(func_00203008, kCollOn, s_si + kOffCollList);
+        if (s_si_coll_off && actor_ok(s_si)) guest_call1(RGN(func_00203008, func_002031A0), kCollOn, s_si + kOffCollList);
         std::fprintf(stderr, "[TRAINER] player model: released 0x%08X (%s)\n", s_si, why);
     }
     g_frozen_actor.store(0);
@@ -503,17 +504,17 @@ extern "C" int64_t sys_memory_allocate(ppu_context* ctx);   /* ps3recomp runtime
 
 struct GameChar { const char* name; uint32_t pack, geom, phys; };
 const GameChar kChars[] = {          /* OIDs = 0-based lines of USRDIR/cache/oid_manifest.txt */
-    { "Zeke",    0x152u, 0x1C4A4u, 0x1C539u },
-    { "Trish",   0x150u, 0x1D5E3u, 0x1D5BEu },
-    { "Kessler", 0x153u, 0x21E00u, 0x21DC8u },
-    { "Alden",   0x147u, 0x21579u, 0x215B8u },
-    { "John",    0x154u, 0x21C29u, 0x21C52u },
+    { "Zeke",    0x152u, RGN(0x1C4A4u, 0x1C5DBu), RGN(0x1C539u, 0x1C5DCu) },
+    { "Trish",   0x150u, RGN(0x1D5E3u, 0x1D607u), RGN(0x1D5BEu, 0x1D5C4u) },
+    { "Kessler", 0x153u, RGN(0x21E00u, 0x21D41u), RGN(0x21DC8u, 0x21D29u) },
+    { "Alden",   0x147u, RGN(0x21579u, 0x215BBu), RGN(0x215B8u, 0x215B7u) },
+    { "John",    0x154u, RGN(0x21C29u, 0x21C27u), 0x21C52u },
 };
 constexpr int      kCharsN       = (int)(sizeof kChars / sizeof kChars[0]);
 constexpr int      kModelPed     = kCharsN + 1;      /* row value: 0 Cole, 1..kCharsN characters, kModelPed nearby ped */
 constexpr uint32_t kCharSetReg   = 0x00907680u;
 constexpr uint8_t  kCharSetPrio  = 5;                /* the game's own sets use -1 and 3 */
-constexpr uint32_t kZekeSite     = 0x1C51Eu;
+constexpr uint32_t kZekeSite     = RGN(0x1C51Eu, 0x1C5C0u);
 constexpr int      kLoadTicks    = 60 * 40;          /* ~40 s */
 
 /* Main-thread guest call with r3..r6 (and optionally v2 = 4 floats); returns r3. */
@@ -575,8 +576,8 @@ uint32_t charset()
     if (!pg) return 0;
     s_cs = pg;                                         /* 0x60 bytes, 16-aligned */
     for (uint32_t i = 0; i < 0x80u; i += 4) vm_write32(s_cs + i, 0);
-    guest_call(func_0027A020, 0x0027A020u, s_cs, kCharSetPrio);
-    guest_call(func_0027A720, 0x0027A720u, kCharSetReg, s_cs);
+    guest_call(RGN(func_0027A020, func_0027A1A8), RGN(0x0027A020u, 0x0027A1A8u), s_cs, kCharSetPrio);
+    guest_call(RGN(func_0027A720, func_0027A8A8), RGN(0x0027A720u, 0x0027A8A8u), kCharSetReg, s_cs);
     std::fprintf(stderr, "[TRAINER] character set 0x%08X registered (priority %d)\n", s_cs, kCharSetPrio);
     return s_cs;
 }
@@ -587,22 +588,22 @@ uint32_t obj_find(uint32_t oid)
     if (!data_ptr(t)) return 0;
     const uint32_t tab = vm_read32(t - 0x8000u);
     if (!tab) return 0;
-    return guest_call(func_00051BE0, 0x00051BE0u, tab, oid, 0, 0);
+    return guest_call(RGN(func_00051BE0, func_00051BC0), RGN(0x00051BE0u, 0x00051BC0u), tab, oid, 0, 0);
 }
 
 void char_release(const char* why)
 {
     if (s_site && s_char_state == 2) {
-        guest_call(func_00218060, 0x00218060u, s_site);                       /* UNSPAWN_ALL */
+        guest_call(RGN(func_00218060, func_002181E8), RGN(0x00218060u, 0x002181E8u), s_site);                       /* UNSPAWN_ALL */
         if (s_pf && heap_ptr(s_pf)) {
             const uint32_t rc = vm_read32(s_pf + 4);
             if (rc > 0 && rc < 0x10000u) {
                 vm_write32(s_pf + 4, rc - 1);
-                if (rc - 1 == 0) guest_call(func_0004E658, 0x0004E658u, s_pf);
+                if (rc - 1 == 0) guest_call(RGN(func_0004E658, func_0004E638), RGN(0x0004E658u, 0x0004E638u), s_pf);
             }
         }
     }
-    if (s_cs && s_char >= 0) guest_call(func_0027A2C0, 0x0027A2C0u, s_cs);   /* nothing requested any more */
+    if (s_cs && s_char >= 0) guest_call(RGN(func_0027A2C0, func_0027A448), RGN(0x0027A2C0u, 0x0027A448u), s_cs);   /* nothing requested any more */
     if (s_char >= 0) std::fprintf(stderr, "[TRAINER] character %s released (%s)\n", kChars[s_char].name, why);
     s_char = -1; s_char_state = 0; s_char_ticks = 0; s_pf = 0;
 }
@@ -613,7 +614,7 @@ uint32_t char_tick(uint32_t cole)
     if (s_char < 0 || !cole) return 0;
     const GameChar& c = kChars[s_char];
     if (s_char_state == 1) {
-        if (!guest_call(func_0027A840, 0x0027A840u, s_cs)) {
+        if (!guest_call(RGN(func_0027A840, func_0027A9C8), RGN(0x0027A840u, 0x0027A9C8u), s_cs)) {
             if (++s_char_ticks > kLoadTicks) { g_char_err.store(1); std::fprintf(stderr, "[TRAINER] %s: package did not load\n", c.name);
                                                char_release("load timeout"); }
             return 0;
@@ -626,13 +627,13 @@ uint32_t char_tick(uint32_t cole)
             char_release("no site"); return 0;
         }
         if (!s_site_orig[0]) for (int i = 0; i < 3; ++i) s_site_orig[i] = vm_read32(s_site_data + 0x90u + 4u * i);
-        if (vm_read32(s_site + 0xA0)) guest_call(func_00218060, 0x00218060u, s_site);       /* site already used */
+        if (vm_read32(s_site + 0xA0)) guest_call(RGN(func_00218060, func_002181E8), RGN(0x00218060u, 0x002181E8u), s_site);       /* site already used */
         const uint32_t want[3] = { c.pack, c.geom, c.phys };
         for (int i = 0; i < 3; ++i) vm_write32(s_site_data + 0x90u + 4u * i, want[i]);
         /* spawn 3 m beside Cole (he hides / the stand-in moves onto him once it is live) */
         float v[4] = { rdf(cole + kOffPos) + 300.0f, rdf(cole + kOffPos + 4), rdf(cole + kOffPos + 8), 1.0f };
-        guest_call(func_003562C0, 0x003562C0u, s_site, 0, 0, 0, v);
-        s_pf = guest_call(func_00218F30, 0x00218F30u, s_site);
+        guest_call(RGN(func_003562C0, func_00356230), RGN(0x003562C0u, 0x00356230u), s_site, 0, 0, 0, v);
+        s_pf = guest_call(RGN(func_00218F30, func_002190B8), RGN(0x00218F30u, 0x002190B8u), s_site);
         for (int i = 0; i < 3; ++i) vm_write32(s_site_data + 0x90u + 4u * i, s_site_orig[i]);
         if (!heap_ptr(s_pf)) {
             g_char_err.store(3); std::fprintf(stderr, "[TRAINER] %s: spawn returned 0x%08X\n", c.name, s_pf);
@@ -640,13 +641,13 @@ uint32_t char_tick(uint32_t cole)
         }
         vm_write32(s_pf + 4, vm_read32(s_pf + 4) + 1);                               /* hold a reference */
         s_char_state = 2;
-        const uint32_t ch = guest_call(func_00216548, 0x00216548u, s_pf);
+        const uint32_t ch = guest_call(RGN(func_00216548, func_002166D0), RGN(0x00216548u, 0x002166D0u), s_pf);
         std::fprintf(stderr, "[TRAINER] %s spawned: ProxyFile 0x%08X character 0x%08X (class 0x%08X, %u bones)\n",
                      c.name, s_pf, ch, heap_ptr(ch) ? vm_read32(ch) : 0, heap_ptr(ch) ? vm_read32(ch + kOffBoneN) : 0);
         return heap_ptr(ch) ? ch : 0;
     }
     if (s_char_state == 2 && s_pf) {
-        const uint32_t ch = guest_call(func_00216548, 0x00216548u, s_pf);
+        const uint32_t ch = guest_call(RGN(func_00216548, func_002166D0), RGN(0x00216548u, 0x002166D0u), s_pf);
         return heap_ptr(ch) ? ch : 0;
     }
     return 0;
@@ -658,8 +659,8 @@ bool char_request(int idx)
     g_char_err.store(0);
     const uint32_t cs = charset();
     if (!cs) { g_char_err.store(4); return false; }
-    guest_call(func_0027A2C0, 0x0027A2C0u, cs);
-    if (!guest_call(func_0027A950, 0x0027A950u, cs, kChars[idx].pack)) {
+    guest_call(RGN(func_0027A2C0, func_0027A448), RGN(0x0027A2C0u, 0x0027A448u), cs);
+    if (!guest_call(RGN(func_0027A950, func_0027AAD8), RGN(0x0027A950u, 0x0027AAD8u), cs, kChars[idx].pack)) {
         std::fprintf(stderr, "[TRAINER] %s: character set refused OID 0x%X\n", kChars[idx].name, kChars[idx].pack);
         g_char_err.store(1); return false;
     }
@@ -730,7 +731,7 @@ void model_tick(uint32_t cole)
         if (!build_retarget(s_cap_ped, s_cap_cole, s_rt, s_char == 0, s_char != 0 && s_char != 2)) {   /* head lock: not Zeke / Kessler */ model_fail("retarget failed"); return; }
         s_rt_ok = true;
         s_si_anim = vm_read32(s_si + kOffAnim);
-        guest_call1(func_00200568, kCollOff, s_si + kOffCollList); s_si_coll_off = true;
+        guest_call1(RGN(func_00200568, func_00200700), kCollOff, s_si + kOffCollList); s_si_coll_off = true;
         g_model_status.store(2);
         std::fprintf(stderr, "[TRAINER] player model LIVE: 0x%08X (%d bones) wears Cole (%d): %d shared bones (%d hand bones on the wrist, %d on the head), "
                      "scale %.3f, worst match %.1f cm\n", s_si, s_rt.n + 1, s_cap_cole.n + 1, s_rt.shared, s_rt.hand, s_rt.head, s_rt.scale, s_rt.max_dist);
@@ -857,7 +858,7 @@ void trainer_tick(void)
         } else if (obj && s_hidden) {
             if (obj == s_hidden && ((int32_t)vm_read32(obj + kOffDrawSlot + 4) < 0 ||
                                     (int32_t)vm_read32(obj + kOffShadowSlot + 4) < 0)) {
-                guest_call1(func_0027FC18, kRefreshEntity, obj);
+                guest_call1(RGN(func_0027FC18, func_0027FDA0), kRefreshEntity, obj);
                 std::fprintf(stderr, "[TRAINER] Cole visible again (refresh, draw index %d, shadow index %d)\n",
                              (int)(int32_t)vm_read32(obj + kOffDrawSlot + 4), (int)(int32_t)vm_read32(obj + kOffShadowSlot + 4));
             }
@@ -1102,7 +1103,7 @@ extern "C" void infamous_trainer_move_set(ppu_context* ctx)
  * Entity +0x7C = its character. */
 extern "C" void ppu_register_function(uint64_t addr, void (*fn)(ppu_context*));   /* ppu_loader.cpp */
 namespace {
-constexpr uint32_t kFnEntityUpdate = 0x00274630u, kFnEntityThunk = 0x004BA678u, kThunkAdj = 0x68u, kEntActor = 0x7Cu;
+constexpr uint32_t kFnEntityUpdate = RGN(0x00274630u, 0x002747B8u), kFnEntityThunk = RGN(0x004BA678u, 0x004BA770u), kThunkAdj = 0x68u, kEntActor = 0x7Cu;
 constexpr uint32_t kSigThunk0 = 0x3863FF98u /* addi r3,r3,-104 */, kSigThunk1 = 0x4BDB9FB4u /* b 0x274630 */;
 constexpr uint32_t kSigUpdate0 = 0x7D800026u /* mfcr r12 */;
 constexpr uint32_t kOffUpdEnt2 = 0x358u;      /* group 2 = locomotion / physics / animation feed */
@@ -1118,7 +1119,7 @@ void trainer_entity_hook(ppu_context* ctx)
             return;                                                         /* the caller does not use r3 */
         }
     }
-    if (thunk) func_004BA678(ctx); else func_00274630(ctx);
+    if (thunk) RGN(func_004BA678, func_004BA770)(ctx); else RGN(func_00274630, func_002747B8)(ctx);
 }
 bool freeze_hooks_install()
 {

@@ -66,6 +66,11 @@ skipped when you run it again, so an interrupted install continues where it
 stopped. See [installer/README.md](installer/README.md) for every step and the
 maintainer commands.
 
+## US disc (BCUS98119)
+
+The installer supports only the European disc. To build from a US disc, follow
+[us/README.md](us/README.md). The US build is experimental.
+
 ## Playing
 
 Run **inFamous** (the shortcut Setup made). It opens a small options window first

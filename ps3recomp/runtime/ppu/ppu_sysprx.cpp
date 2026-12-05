@@ -10,6 +10,7 @@
  * NIDs are computed from the names (ps3_compute_nid), so this stays correct
  * without hand-written NID literals.
  */
+#include "port_region.h"
 #include "ppu_recomp.h"     /* ppu_context */
 #include "ps3emu/nid.h"     /* ps3_compute_nid */
 #include <stdint.h>
@@ -547,7 +548,7 @@ const LwcSitePoll& lwc_site_poll_cfg()
     static const LwcSitePoll cfg = [] {
         LwcSitePoll c;
         const char* e = getenv("LWCOND_SITE_POLL");
-        if (!e) e = "524824:16";
+        if (!e) e = RGN("524824:16", "52493C:16");
         const char* q = e;
         while (*q && c.n < 8) {
             char* end = nullptr;

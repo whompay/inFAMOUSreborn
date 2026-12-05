@@ -1,4 +1,5 @@
 #pragma once
+#include "port_region.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -228,7 +229,7 @@ static void init()
                             std::fprintf(stderr, "[FPSCAP] v150 F7 toggles a %.0f fps cap (starts OFF)\n", cap_fps); } }
     sim_on = e && !std::strcmp(e, "1");
     if (!sim_on && !(cap_fps >= 5.0 && cap_fps <= 240.0)) return;
-    if (word(0x7840B8) != 0x76959C || word(0x7615A4) != base) {
+    if (word(RGN(0x7840B8, 0x784070)) != RGN(0x76959C, 0x769554) || word(RGN(0x7615A4, 0x76155C)) != base) {
         std::fprintf(stderr, "[SIM-CLOCK] disabled: ELF clock layout differs from BCES00220\n");
         return;
     }

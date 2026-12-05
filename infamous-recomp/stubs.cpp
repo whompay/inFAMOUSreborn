@@ -10,6 +10,7 @@
  * no lifted PRX and no overrides needs.
  */
 
+#include "port_region.h"
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -160,8 +161,8 @@ struct inf_mbi { void* base; void* abase; unsigned long aprot; unsigned short pa
 extern "C" __declspec(dllimport) size_t __stdcall VirtualQuery(const void*, inf_mbi*, size_t);
 
 static const uint32_t PM_FN_SETTINGS = 0x00FF0000u, PM_FN_QUIT = 0x00FF0010u, PM_FN_TRIM = 0x00FF0020u;
-static const uint32_t PM_TOC = 0x0078BFC0u;
-static const uint32_t PM_OID_SETTINGS = 0x0002094Du, PM_OID_QUIT = 0x00019F4Cu;
+static const uint32_t PM_TOC = RGN(0x0078BFC0u, 0x0078BF78u);
+static const uint32_t PM_OID_SETTINGS = 0x0002094Du, PM_OID_QUIT = RGN(0x00019F4Cu, 0x0001B5ACu);
 
 static void pm_native_settings(ppu_context* ctx) { g_uiov_request = 1; std::fprintf(stderr, "[pausemenu] Settings\n"); ctx->gpr[3] = 0; }
 static void pm_native_quit(ppu_context* ctx)     { g_uiov_request = 2; std::fprintf(stderr, "[pausemenu] Quit Game\n"); ctx->gpr[3] = 0; }
@@ -176,7 +177,7 @@ static void pm_native_trim(ppu_context* ctx)
     if (data < 0x10000u || data >= 0xC0000000u || n0 > 32) return;
     uint32_t v[32], n = n0;
     for (uint32_t i = 0; i < n; i++) v[i] = vm_read32(data + 4 * i);
-    static const uint32_t drop[] = { 0x00019F4Au /* Watch Movies */, 0x00019F49u /* Dead Drops */, 0x00019F4Du /* Saved Data */ };
+    static const uint32_t drop[] = { RGN(0x00019F4Au, 0x0001B5A9u) /* Watch Movies */, RGN(0x00019F49u, 0x0001B5A8u) /* Dead Drops */, RGN(0x00019F4Du, 0x0001B5ADu) /* Saved Data */ };
     for (uint32_t d = 0; d < 3 && n > 7; d++)
         for (uint32_t i = 0; i < n; i++)
             if (v[i] == drop[d]) { for (uint32_t j = i; j + 1 < n; j++) v[j] = v[j + 1]; n--; break; }
@@ -211,16 +212,16 @@ static bool pm_match(uint32_t ea, const uint32_t* w, int n)
 }
 static void pm_write(uint32_t ea, const uint32_t* w, int n) { for (int i = 0; i < n; i++) vm_write32(ea + 4u * i, w[i]); }
 
-static const uint32_t PM_ANCHOR_W[] = { 0x01040400u, 0x00019F4Cu, 0x70000000u, 0x3A0B0000u, 0x43000014u, 0x38000000u, 0x00000000u, 0x0077C170u, 0x4200012Cu };
-static const uint8_t  PM_ANCHOR_B[16] = { 0x01,0x04,0x04,0x00, 0x00,0x01,0x9F,0x4C, 0x70,0x00,0x00,0x00, 0x3A,0x0B,0x00,0x00 };
+static const uint32_t PM_ANCHOR_W[] = { 0x01040400u, RGN(0x00019F4Cu, 0x0001B5ACu), 0x70000000u, 0x3A0B0000u, 0x43000014u, 0x38000000u, 0x00000000u, RGN(0x0077C170u, 0x0077C128u), 0x4200012Cu };
+static const uint8_t  PM_ANCHOR_B[16] = { 0x01,0x04,0x04,0x00, 0x00,0x01,RGN(0x9F, 0xB5),RGN(0x4C, 0xAC), 0x70,0x00,0x00,0x00, 0x3A,0x0B,0x00,0x00 };
 
 static bool pm_patch_script(uint32_t A)
 {
     if (!pm_match(A, PM_ANCHOR_W, 9)) return false;
     static const uint32_t ondef[] = { 0x4200001Cu, 0x3B040000u, 0x1C040004u, 0x00000000u, 0xA2040005u, W_, 0x3A040000u, 0x40080000u };
-    static const uint32_t avq[] = { 0x01040400u, 0x00019F4Cu, 0x70000000u, 0x3A0B0000u, 0x4300002Cu, 0x3B010000u, 0x3B070000u,
+    static const uint32_t avq[] = { 0x01040400u, RGN(0x00019F4Cu, 0x0001B5ACu), 0x70000000u, 0x3A0B0000u, 0x4300002Cu, 0x3B010000u, 0x3B070000u,
                                     0x38041001u, 0x00000000u, W_, 0x01040400u, 0x00000002u, 0x70000000u };
-    static const uint32_t avd[] = { 0x01040400u, 0x00018BDCu, 0x70000000u, 0x3A0B0000u, 0x4300000Cu, 0x02010000u, 0x42000008u, 0x02000000u, 0x40080100u };
+    static const uint32_t avd[] = { 0x01040400u, RGN(0x00018BDCu, 0x00019EC0u), 0x70000000u, 0x3A0B0000u, 0x4300000Cu, 0x02010000u, 0x42000008u, 0x02000000u, 0x40080100u };
     static const uint32_t bld[] = { 0x3B040000u, 0x3B040000u, 0x1C040004u, 0x00000014u, 0x22000401u, 0x96000000u, 0x3A040000u, 0x0C040000u, 0x00000018u,
                                     0x3B010000u, 0x3B070000u, 0x1C040004u, 0x00000018u, 0x01040400u, 0x00000000u, 0x6E000000u, 0x3A0B0000u,
                                     0x9F000000u, 0x00C700C7u, 0x000C0018u, 0x00000000u, W_, 0x3A010000u, 0x01040400u };
@@ -229,7 +230,7 @@ static bool pm_patch_script(uint32_t A)
                                     0x00000000u, W_, 0x3A010000u, 0x3B010000u };
     const uint32_t a_ondef = A + 0x130, a_avq = A + 0x690, a_avd = A + 0x728, a_bld = A + 0x85C, a_as2 = A + 0x16B4, a_hdr = A + 0x707C;
     const uint32_t old = vm_read32(a_hdr);
-    static const uint32_t cmds8[] = { 0x19F46u, 0x19F47u, 0x19F48u, 0x19F4Au, 0x19F49u, 0x19F4Bu, 0x19F4Cu, 0x19F4Du };
+    static const uint32_t cmds8[] = { RGN(0x19F46u, 0x1B5A5u), RGN(0x19F47u, 0x1B5A6u), RGN(0x19F48u, 0x1B5A7u), RGN(0x19F4Au, 0x1B5A9u), RGN(0x19F49u, 0x1B5A8u), RGN(0x19F4Bu, 0x1B5ABu), RGN(0x19F4Cu, 0x1B5ACu), RGN(0x19F4Du, 0x1B5ADu) };
     const char* bad = nullptr;
     if (!pm_match(a_ondef, ondef, 8)) bad = "OnCmd default";
     else if (!pm_match(a_avq, avq, 13)) bad = "FCmdAvailable quit";
@@ -248,7 +249,7 @@ static bool pm_patch_script(uint32_t A)
     /* dead space: jump over it, then the 9-entry command array and three OPDs */
     const uint32_t arr = a_as2 + 4, opd_s = a_as2 + 0x28, opd_q = a_as2 + 0x30, opd_t = a_as2 + 0x38;
     const uint32_t space[19] = { 0x4200004Cu,
-        0x19F46u, 0x19F47u, 0x19F48u, 0x19F4Au, 0x19F49u, 0x19F4Bu, 0x19F4Du, PM_OID_SETTINGS, PM_OID_QUIT,
+        RGN(0x19F46u, 0x1B5A5u), RGN(0x19F47u, 0x1B5A6u), RGN(0x19F48u, 0x1B5A7u), RGN(0x19F4Au, 0x1B5A9u), RGN(0x19F49u, 0x1B5A8u), RGN(0x19F4Bu, 0x1B5ABu), RGN(0x19F4Du, 0x1B5ADu), PM_OID_SETTINGS, PM_OID_QUIT,
         PM_FN_SETTINGS, PM_TOC, PM_FN_QUIT, PM_TOC, PM_FN_TRIM, PM_TOC, 0, 0, 0 };
     pm_write(a_as2, space, 19);
     /* build: trim(lOidCmd) then count it */
@@ -587,7 +588,7 @@ extern "C" void infamous_anim_lod_note(ppu_context* ctx)
         std::fprintf(stderr, "\n"); } }
     /* v218: [0] = the job's parameter block (per-frame 0x48CFxxxx command stream), [4] = its size in 16-byte units
      * (perf217: 0x30 / 0x40 ...). Only calls from the animation kick func_000282C8 (lr 0x28554) count. */
-    if ((uint32_t)ctx->lr != 0x00028554u) return;
+    if ((uint32_t)ctx->lr != RGN(0x00028554u, 0x00028534u)) return;
     const uint32_t szc = vm_read32(jo + 4);
     if (!szc || szc > 0x1000u) return;
     if (AlEnt* e = al_find(jo - 0x684u, true)) {

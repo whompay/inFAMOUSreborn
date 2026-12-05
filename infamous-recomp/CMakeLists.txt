@@ -5,6 +5,16 @@ project(inFamousRecomp
     DESCRIPTION "inFamous (BCES00220) static recompilation project"
 )
 
+set(PORT_REGION "EU" CACHE STRING "Disc the game code was generated from: EU (BCES00220) or US (BCUS98119)")
+set_property(CACHE PORT_REGION PROPERTY STRINGS EU US)
+set(_region_list "")
+if(PORT_REGION STREQUAL "US")
+    add_compile_definitions(PORT_REGION_US)
+    set(_region_list ".us")
+elseif(NOT PORT_REGION STREQUAL "EU")
+    message(FATAL_ERROR "PORT_REGION must be EU or US (got '${PORT_REGION}')")
+endif()
+
 # ---------------------------------------------------------------------------
 # PORT_SCRUB_PRIVATE (player installs only, set by installer/infamous.toml): removes obsolete files
 # left behind by older setups. Never runs in a source tree (.git or github/ at the root, or no .installer/).
@@ -246,7 +256,7 @@ set(PORT_PPU_VR "OFF" CACHE STRING "Lifted PPU VMX register caching (v241B): OFF
 # v241: --nodrain is opt-in (PORT_PPU_VR_NODRAIN=ON). The 17:50 differential harness rerun showed 0 diffs
 # for --vr alone (1041 fns x 20 seeds) but 1 unexplained diff with --nodrain (func_002B9E80 seed 16, budget-cut run).
 option(PORT_PPU_VR_NODRAIN "v241B --nodrain trampoline-drain elision (unverified)" OFF)
-set(PORT_PPU_VR_LIST "${CMAKE_CURRENT_SOURCE_DIR}/tools/v241B_vr_hot.txt" CACHE FILEPATH "Function list for PORT_PPU_VR=AB (v241B)")
+set(PORT_PPU_VR_LIST "${CMAKE_CURRENT_SOURCE_DIR}/tools/v241B_vr_hot${_region_list}.txt" CACHE FILEPATH "Function list for PORT_PPU_VR=AB (v241B)")
 # v243A/v245 PORT_PPU_MEMLEAN (default OFF; only with PORT_PPU_REGCACHE): lean guest-memory accessors. AB = after the regcache
 # script, ps3recomp/tools/ppu_memacc_v243.py gives every function in PORT_PPU_MEMLEAN_LIST a twin whose loads/stores use
 # ps3recomp/runtime/ppu/ppu_memory_v243.h (no bounds compare on 8/16/64-bit loads, one byte-table test per store
@@ -257,7 +267,7 @@ set(PORT_PPU_VR_LIST "${CMAKE_CURRENT_SOURCE_DIR}/tools/v241B_vr_hot.txt" CACHE 
 # model and fails closed before guest execution if diagnostics or incompatible limits disable it. OFF = no TU changes.
 set(PORT_PPU_MEMLEAN "OFF" CACHE STRING "Lifted PPU lean guest accessors (v243A/v245): OFF, AB or ALL")
 set_property(CACHE PORT_PPU_MEMLEAN PROPERTY STRINGS OFF AB ALL)
-set(PORT_PPU_MEMLEAN_LIST "${CMAKE_CURRENT_SOURCE_DIR}/tools/v243A_mem_hot.txt" CACHE FILEPATH "Function list for PORT_PPU_MEMLEAN=AB/ALL (v243A/v245)")
+set(PORT_PPU_MEMLEAN_LIST "${CMAKE_CURRENT_SOURCE_DIR}/tools/v243A_mem_hot${_region_list}.txt" CACHE FILEPATH "Function list for PORT_PPU_MEMLEAN=AB/ALL (v243A/v245)")
 if(PORT_PPU_REGCACHE)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
     set(_rc_flags --stats)

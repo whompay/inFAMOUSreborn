@@ -95,6 +95,10 @@ JOBS = [  # (oid, kind, text)
     (112638, symbol, 'E'), (105340, symbol, 'C'), (109491, symbol, 'F'), (101272, symbol, ' '),
     (105741, label, 'RMB'), (109557, label, 'LMB'), (111504, label, 'Q'),
 ]
+US_OIDS = {112262: 111258, 104863: 103276, 109235: 107621, 114719: 114074, 112638: 110278, 105340: 102102,
+           109491: 105987, 101272: 112883, 105741: 103981, 109557: 108352, 111504: 112381}
+if __import__('os').environ.get('PORT_REGION') == 'US':
+    JOBS = [(US_OIDS[oid], fn, t) for oid, fn, t in JOBS]
 out = b''; prev = []
 for oid, fn, t in JOBS:
     w, h, raw = tex(oid)
