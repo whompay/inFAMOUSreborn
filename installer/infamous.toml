@@ -19,7 +19,9 @@
 
 [game]
 title = "inFamous"
-title_ids = ["BCES00220"]
+# BCES00609 (the Russian-dubbed European release) ships the same executable: its decrypted
+# EBOOT.elf has the sha256 below, and the ui_font.bin built from its infamous1.psarc_s is identical.
+title_ids = ["BCES00220", "BCES00609"]
 # sha256 of the decrypted PS3_GAME/USRDIR/EBOOT.elf the port was built from (European disc).
 eboot_sha256 = ["095d851432f3b55179cd725b46838ffedb3e5eb9f73889e52b6f11f3d3f494fd"]
 # The port's tools (and run.cmd) look for the game at ../<this name>. The installer links the
