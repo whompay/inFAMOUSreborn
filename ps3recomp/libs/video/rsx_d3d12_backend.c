@@ -6753,6 +6753,73 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
     #undef TEX_CSUM
     return slot;
 }
+/* Block-compressed textures whose size is not a multiple of 4. D3D12 cannot create them, so they were bound as NULL =
+ * transparent black. inFamous uses 1x1 DXT1 "solid colour" textures for plain shapes: the player arrow and other
+ * markers on the map and minimap were invisible. Small ones are decoded to RGBA8 here. One resource per CONTENT, never
+ * rewritten and never freed: a guest change selects another entry, so no draw of an earlier frame can see a
+ * half-updated one. TEX_BC_TINY=0 = NULL as before. */
+#include "rsx_bc_decode.h"
+#define TBC_MAX 512                       /* power of two; a frame uses fewer than ten */
+#define TBC_DIM 16u                       /* largest width / height handled */
+#define TBC_SRC 256u                      /* guest bytes: 16x16 in BC3 */
+static struct { ID3D12Resource* res; u16 w, h; u8 bc; u32 hsh; u8* src; } s_tbc[TBC_MAX];
+static int s_tbc_n = 0;
+static ID3D12Resource* tiny_bc_get(u32 off, u32 w, u32 h, u32 basef)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("TEX_BC_TINY"); on = (e && *e == '0') ? 0 : 1; }
+    extern uint8_t* vm_base;
+    if (!on || !off || !vm_base || !s_d3d.device) return NULL;
+    const int bc = (int)(basef - 0x85u);                    /* 0x86 / 0x87 / 0x88 = BC1 / BC2 / BC3 */
+    if (!w || !h || w > TBC_DIM || h > TBC_DIM) return NULL;
+    const u32 bs = bc == 1 ? 8u : 16u, bw = (w + 3u) / 4u, bh = (h + 3u) / 4u, nb = bw * bh * bs;
+    u8 src[TBC_SRC]; memcpy(src, vm_base + off, nb);
+    u64 hl = w * 31u + h * 131u + (u32)bc;
+    for (u32 i = 0; i < nb; i += 8) { u64 q; memcpy(&q, src + i, 8); hl = (hl ^ q) * 0x9E3779B97F4A7C15ull; hl ^= hl >> 32; }
+    const u32 hsh = (u32)hl, pitch = (w * 4u + 255u) & ~255u;
+    u32 at = hsh & (TBC_MAX - 1u);
+    while (s_tbc[at].res) {
+        if (s_tbc[at].w == w && s_tbc[at].h == h && s_tbc[at].bc == bc && s_tbc[at].hsh == hsh && memcmp(s_tbc[at].src, src, nb) == 0) return s_tbc[at].res;
+        at = (at + 1u) & (TBC_MAX - 1u);
+    }
+    if (s_tbc_n >= TBC_MAX * 3 / 4) {
+        static int n = 0; if (!n++) fprintf(stderr, "[TEX_BC] more than %d different small textures -> NULL for new ones%c", s_tbc_n, 10);
+        return NULL;
+    }
+    u64 ro = 0;
+    if (!tex_ring_alloc((u64)pitch * h, &ro)) return NULL;  /* ring full this frame: next bind tries again */
+    for (u32 by = 0; by < bh; by++) for (u32 bx = 0; bx < bw; bx++) {
+        u8 px[16][4]; rsx_bc_block(src + (by * bw + bx) * bs, bc, px);
+        for (u32 y = 0; y < 4u && by * 4u + y < h; y++) for (u32 x = 0; x < 4u && bx * 4u + x < w; x++)
+            memcpy(s_tring_map + ro + (u64)(by * 4u + y) * pitch + (bx * 4u + x) * 4u, px[y * 4u + x], 4);
+    }
+    ID3D12Resource* res = NULL;
+    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC td = {0};
+    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D; td.Width = w; td.Height = h; td.DepthOrArraySize = 1; td.MipLevels = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM; td.SampleDesc.Count = 1; td.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+    if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
+            D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void**)&res)) || !res) return NULL;
+    D3D12_TEXTURE_COPY_LOCATION d = {0}, c = {0};
+    d.pResource = res; d.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    c.pResource = s_tring; c.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    c.PlacedFootprint.Offset = ro; c.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    c.PlacedFootprint.Footprint.Width = w; c.PlacedFootprint.Footprint.Height = h;
+    c.PlacedFootprint.Footprint.Depth = 1; c.PlacedFootprint.Footprint.RowPitch = pitch;
+    u8* const keep = (u8*)malloc(nb);
+    if (!keep) { res->lpVtbl->Release(res); return NULL; }
+    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &d, 0, 0, 0, &c, NULL);
+    D3D12_RESOURCE_BARRIER b = {0};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION; b.Transition.pResource = res;
+    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+    s_tbc[at].src = keep; memcpy(keep, src, nb); s_tbc[at].hsh = hsh;
+    s_tbc[at].w = (u16)w; s_tbc[at].h = (u16)h; s_tbc[at].bc = (u8)bc; s_tbc[at].res = res; s_tbc_n++;
+    if (s_tbc_n <= 48) { const u8* p = s_tring_map + ro;
+        fprintf(stderr, "[TEX_BC] #%d 0x%X %ux%u fmt 0x%02X decoded, first texel %02X%02X%02X alpha %02X%c", s_tbc_n, off, w, h, basef, p[0], p[1], p[2], p[3], 10); }
+    return res;
+}
 /* v225A: texture lookup + decode + upload time on the render thread */
 static int vp_upload_tex_slot(u32 off, u32 w, u32 h, u32 fmt, int cube, u32 mips)
 {
@@ -10102,6 +10169,10 @@ static void render_frame_exec(void)
                      (_bf >= 0x86 && _bf <= 0x88))) {
                     double _tt = perf_on() ? perf_now() : 0.0;
                     int _cube = dr->tex[_u].cube && (_cube_mask & (1u << _u));
+                    if (_bf >= 0x86u && _bf <= 0x88u && ((dr->tex[_u].w | dr->tex[_u].h) & 3u) && !_decl_cube) {
+                        ID3D12Resource* tiny = tiny_bc_get(dr->tex[_u].off, dr->tex[_u].w, dr->tex[_u].h, _bf);
+                        if (tiny) { srv_write_ex(wslot, tiny, DXGI_FORMAT_R8G8B8A8_UNORM, rsx_remap_to_d3d(dr->tex[_u].ctrl1, _bf), 0); continue; }
+                    }
                     int ts = vp_upload_tex_slot(dr->tex[_u].off, dr->tex[_u].w,
                                                 dr->tex[_u].h, dr->tex[_u].fmt,
                                                 _cube, dr->tex[_u].mips);
@@ -12367,11 +12438,13 @@ typedef struct {
     u8 mode;            /* 0 = constant register only, 1 = array, 2 = immediate */
     u8 type, n, local;
     u32 off0, stride, freq, modulo;
+    u32 base;           /* vertex base index, instanced attributes only (see vf_plan) */
     u32 cpage; const u8* cbase;
     float def[4];
 } VFAttr;
 static VFAttr s_vfa[16];
 static int s_vf_ok = 0;
+static u32 s_vf_vbase = 0;
 static int vf_fast_on(void)
 {
     static int v = -1;
@@ -12379,10 +12452,15 @@ static int vf_fast_on(void)
                  if (getenv("VTX_POS")) v = 0;   /* keep the per-vertex debug print path */ }
     return v;
 }
-static void vf_plan(const rsx_state* st)
+/* vbase = SET_VERTEX_DATA_BASE_INDEX of an indexed draw (0 for arrays). Index + base picks the vertex: for a plain
+ * attribute that is a shift of the array start (so every cache key that has off0 sees it); for an instanced one it has
+ * to be added before the modulo / divide. */
+static void vf_plan(const rsx_state* st, u32 vbase)
 {
     extern uint8_t* vm_base;
     s_vf_ok = 0;
+    if (vbase & 0x80000u) vbase |= 0xFFF00000u;   /* 20-bit wrap = a negative base */
+    s_vf_vbase = vbase;
     if (!vf_fast_on() || !st) return;
     static int nofreq = -1;
     if (nofreq < 0) nofreq = getenv("VP_NOFREQ") ? 1 : 0;
@@ -12400,6 +12478,8 @@ static void vf_plan(const rsx_state* st)
         f->stride = a->stride;
         f->freq   = (a->frequency > 1 && !nofreq) ? a->frequency : 0;
         f->modulo = (st->frequency_divider_op >> i) & 1u;
+        f->base   = f->freq ? vbase : 0;
+        if (vbase && !f->freq) f->off0 += vbase * f->stride;
         f->cpage  = 0xFFFFFFFFu; f->cbase = NULL;
     }
     s_vf_ok = 1;
@@ -12430,7 +12510,7 @@ static inline void read_vp_vertex_fast_k(const rsx_state* st, VFAttr* vfa, u32 v
         memcpy(t, f->def, sizeof t);
         if (f->mode == 1) {
             u32 ei = vi;
-            if (f->freq) ei = f->modulo ? (vi % f->freq) : (vi / f->freq);
+            if (f->freq) { ei += f->base; ei = f->modulo ? (ei % f->freq) : (ei / f->freq); }
             const u8* p = vf_ptr(f, f->off0 + ei * f->stride);
             u32 n = f->n;
             switch (f->type) {
@@ -12478,7 +12558,7 @@ static void read_vp_vertex(const rsx_state* state, u32 vi, VPSlot* out16)
 {
     if (s_vf_ok) { read_vp_vertex_fast(state, vi, out16); return; }
     for (int i = 0; i < (int)s_vpk; i++) {
-        rsx_fetch_attrib(state, i, vi, out16[i].v);
+        rsx_fetch_attrib(state, i, vi + s_vf_vbase, out16[i].v);
         if (i == 0) {
             const rsx_vertex_attrib* a = &state->vertex_attribs[0];
             u32 n = a->size ? a->size : 4; if (n > 4) n = 4;
@@ -13168,7 +13248,7 @@ static u32 upload_quads_vp(const rsx_state* state, u32 first, u32 count)
     extern uint8_t* vm_base;
     if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
     if (!state->vertex_attribs[0].enabled && !state->imm_active) return 0;   /* immediate-mode draws (rsx_state.imm_verts) disable every array on purpose */
-    vf_plan(state);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
+    vf_plan(state, 0);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
     vp_attrs_dbg(state);
     u32 quads = count / 4;
     u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
@@ -13202,7 +13282,7 @@ static u32 upload_tris_vp(const rsx_state* state, u32 first, u32 count)
     s_req_verts += count; s_req_draws++;
     if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
     if (!state->vertex_attribs[0].enabled && !state->imm_active) return 0;   /* immediate-mode draws (rsx_state.imm_verts) disable every array on purpose */
-    vf_plan(state);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
+    vf_plan(state, 0);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
     vp_attrs_dbg(state);
     u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
     if (count > maxv) { s_drop_draws++;
@@ -13267,7 +13347,7 @@ static u32 upload_strip_vp(const rsx_state* state, u32 first, u32 count, int fan
     extern uint8_t* vm_base;
     if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
     if (!state->vertex_attribs[0].enabled && !state->imm_active) return 0;   /* immediate-mode draws (rsx_state.imm_verts) disable every array on purpose */
-    vf_plan(state);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
+    vf_plan(state, 0);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
     if (count < 3) return 0;
     u32 tris = count - 2;
     u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
@@ -13312,7 +13392,7 @@ static u32 upload_quads_vp_indexed(const rsx_state* state, u32 first, u32 count)
     extern uint8_t* vm_base;
     if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
     if (!state->vertex_attribs[0].enabled && !state->imm_active) return 0;   /* immediate-mode draws (rsx_state.imm_verts) disable every array on purpose */
-    vf_plan(state);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
+    vf_plan(state, state->vertex_base_index);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
     u32 quads = count / 4;
     u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
     if (quads * 6 > maxv) quads = maxv / 6;
@@ -13354,7 +13434,7 @@ static u32 upload_tris_vp_indexed(const rsx_state* state, u32 first, u32 count)
     s_req_verts += count; s_req_draws++;
     if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
     if (!state->vertex_attribs[0].enabled && !state->imm_active) return 0;   /* immediate-mode draws (rsx_state.imm_verts) disable every array on purpose */
-    vf_plan(state);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
+    vf_plan(state, state->vertex_base_index);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
     vp_attrs_dbg(state);
     u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
     if (count > maxv) { s_drop_draws++;
@@ -13575,7 +13655,7 @@ static u32 upload_strip_vp_indexed(const rsx_state* state, u32 first, u32 count,
     extern uint8_t* vm_base;
     if (!state || !vm_base || !s_d3d.vp_vb_mapped) return 0;
     if (!state->vertex_attribs[0].enabled && !state->imm_active) return 0;   /* immediate-mode draws (rsx_state.imm_verts) disable every array on purpose */
-    vf_plan(state);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
+    vf_plan(state, state->vertex_base_index);   /* per-draw vertex fetch plan (VTX_FASTFETCH) */
     if (count < 3) return 0;
     u32 tris = count - 2;
     u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
@@ -15361,7 +15441,7 @@ static void d3d12_draw_indexed_one(void* ud, u32 primitive, u32 first, u32 count
             (primitive == RSX_PRIMITIVE_TRIANGLES || primitive == RSX_PRIMITIVE_TRIANGLE_STRIP ||
              primitive == RSX_PRIMITIVE_TRIANGLE_FAN) &&
             !st->imm_active && (st->vertex_attribs[0].enabled) && vib_ready(par)) {
-            vf_plan(st);
+            vf_plan(st, st->vertex_base_index);
             u32 nout = vp_expanded(primitive, count);
             u32 maxv = (s_vp_max_verts * 256u - s_d3d.vp_vb_offset) / VP_VERT_STRIDE;
             const int dc_hit = primitive == RSX_PRIMITIVE_TRIANGLES && dc_reuse_on() && s_dc_reuse_active &&
