@@ -653,6 +653,123 @@ static void cmd_rect(const D3D12_VIEWPORT* vp, const D3D12_RECT* sc)
     }
     s_bound_rect_valid = 1;
 }
+
+/* ---------------------------------------------------------------------------
+ * Checked recording. The runtime refuses an illegal copy or barrier silently: it only shows as a failed Close(), and
+ * submitting a list whose Close() failed removes the device for good (DXGI_ERROR_INVALID_CALL, 0x887A0001: "graphics
+ * device lost"). Copies and barriers therefore go through here: an illegal one is logged with its source line and
+ * left out, which costs one upload instead of the whole picture.
+ * -----------------------------------------------------------------------*/
+static int   s_cl_open = 0;
+static DWORD s_cl_tid = 0;
+static u32   s_cl_bad_n = 0;
+static int   s_cl_last_line = 0;
+static void cl_bad(int line, const char* why, u64 a, u64 b, u64 c, u64 d)
+{
+    if (s_cl_bad_n++ < 40 || !(s_cl_bad_n % 5000u))
+        fprintf(stderr, "[D3D12-CHECK] #%u illegal command left out (line %d): %s [%llu %llu %llu %llu]\n", s_cl_bad_n, line, why,
+                (unsigned long long)a, (unsigned long long)b, (unsigned long long)c, (unsigned long long)d);
+}
+static int cl_ok(int line)
+{
+    if (s_cl_open && GetCurrentThreadId() == s_cl_tid) { s_cl_last_line = line; return 1; }
+    cl_bad(line, s_cl_open ? "recorded from another thread" : "recorded while the list is closed", s_cl_tid, GetCurrentThreadId(), 0, 0);
+    return 0;
+}
+static int cl_is_bc(DXGI_FORMAT f) { return (f >= DXGI_FORMAT_BC1_TYPELESS && f <= DXGI_FORMAT_BC5_SNORM) || (f >= DXGI_FORMAT_BC6H_TYPELESS && f <= DXGI_FORMAT_BC7_UNORM_SRGB); }
+static void cl_barrier(int line, UINT n, const D3D12_RESOURCE_BARRIER* b)
+{
+    if (!cl_ok(line)) return;
+    UINT good = 0;
+    for (; good < n; good++)
+        if (b[good].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+            (!b[good].Transition.pResource || b[good].Transition.StateBefore == b[good].Transition.StateAfter)) break;
+    if (good == n) { s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, n, b); return; }
+    for (UINT i = 0; i < n; i++) {
+        if (b[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+            (!b[i].Transition.pResource || b[i].Transition.StateBefore == b[i].Transition.StateAfter)) {
+            cl_bad(line, b[i].Transition.pResource ? "barrier into the state it already has" : "barrier on no resource",
+                   i, n, (u64)b[i].Transition.StateBefore, (u64)b[i].Transition.StateAfter);
+            continue;
+        }
+        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b[i]);
+    }
+}
+/* One side of a texture copy: its size in texels (0 = refused, logged). */
+static int cl_side(int line, const D3D12_TEXTURE_COPY_LOCATION* l, u32* w, u32* h, int* bc)
+{
+    if (!l->pResource) { cl_bad(line, "texture copy without a resource", l->Type, 0, 0, 0); return 0; }
+    D3D12_RESOURCE_DESC rd;
+    RSX_D3D12_RESOURCE_DESC(l->pResource)(l->pResource, &rd);
+    if (l->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX) {
+        const u32 lv = rd.MipLevels ? rd.MipLevels : 1u, sub = l->SubresourceIndex;
+        if (sub >= lv * rd.DepthOrArraySize * 2u) { cl_bad(line, "texture copy: no such subresource", sub, lv, rd.DepthOrArraySize, 0); return 0; }
+        const u32 m = sub % lv;
+        *w = (u32)(rd.Width >> m); *h = rd.Height >> m; if (!*w) *w = 1; if (!*h) *h = 1;
+        *bc = cl_is_bc(rd.Format);
+    } else {
+        const D3D12_SUBRESOURCE_FOOTPRINT* f = &l->PlacedFootprint.Footprint;
+        *bc = cl_is_bc(f->Format); *w = f->Width; *h = f->Height;
+        const u64 off = l->PlacedFootprint.Offset, rows = *bc ? (f->Height + 3u) / 4u : f->Height;
+        if ((off & 511u) || (f->RowPitch & 255u) || !f->Width || !f->Height) {
+            cl_bad(line, "texture copy: buffer offset / row pitch not aligned (offset pitch w h)", off, f->RowPitch, f->Width, f->Height); return 0; }
+        if (off + (u64)f->RowPitch * (rows - 1u) + 1u > rd.Width) {
+            cl_bad(line, "texture copy: past the end of the buffer (offset pitch rows size)", off, f->RowPitch, rows, rd.Width); return 0; }
+    }
+    if (*bc) { *w = (*w + 3u) & ~3u; *h = (*h + 3u) & ~3u; }
+    return 1;
+}
+static void cl_copy_tex(int line, const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z,
+                        const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box)
+{
+    if (!cl_ok(line)) return;
+    u32 dw, dh, sw, sh; int db, sb;
+    if (!cl_side(line, dst, &dw, &dh, &db) || !cl_side(line, src, &sw, &sh, &sb)) return;
+    if (box) {
+        if (box->right <= box->left || box->bottom <= box->top || box->right > sw || box->bottom > sh) {
+            cl_bad(line, "texture copy: box outside the source (l t r b)", box->left, box->top, box->right, box->bottom); return; }
+        sw = box->right - box->left; sh = box->bottom - box->top;
+    }
+    if (db != sb) { cl_bad(line, "texture copy: formats differ", db, sb, 0, 0); return; }
+    if ((u64)x + sw > dw || (u64)y + sh > dh) { cl_bad(line, "texture copy: larger than the destination (w h dw dh)", sw, sh, dw, dh); return; }
+    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, dst, x, y, z, src, box);
+}
+static void cl_copy_res(int line, ID3D12Resource* dst, ID3D12Resource* src)
+{
+    if (!cl_ok(line)) return;
+    if (!dst || !src || dst == src) { cl_bad(line, "CopyResource without two resources", dst != NULL, src != NULL, 0, 0); return; }
+    s_d3d.cmd_list->lpVtbl->CopyResource(s_d3d.cmd_list, dst, src);
+}
+static void cl_copy_buf(int line, ID3D12Resource* dst, u64 dsize, u64 doff, ID3D12Resource* src, u64 soff, u64 n)
+{
+    if (!cl_ok(line)) return;
+    D3D12_RESOURCE_DESC rd;
+    RSX_D3D12_RESOURCE_DESC(src)(src, &rd);
+    if (doff + n > dsize || soff + n > rd.Width) { cl_bad(line, "buffer copy past the end (dst src bytes srcsize)", doff, soff, n, rd.Width); return; }
+    s_d3d.cmd_list->lpVtbl->CopyBufferRegion(s_d3d.cmd_list, dst, doff, src, soff, n);
+}
+static void cl_begin(u32 fi)
+{
+    const HRESULT ha = s_d3d.cmd_allocators[fi]->lpVtbl->Reset(s_d3d.cmd_allocators[fi]);
+    const HRESULT hl = s_d3d.cmd_list->lpVtbl->Reset(s_d3d.cmd_list, s_d3d.cmd_allocators[fi], NULL);
+    if (FAILED(ha) || FAILED(hl)) { static u32 n = 0; if (n++ < 10)
+        fprintf(stderr, "[D3D12-CHECK] command list reset failed: allocator 0x%08lX, list 0x%08lX\n", (unsigned long)ha, (unsigned long)hl); }
+    s_cl_open = SUCCEEDED(hl); s_cl_tid = GetCurrentThreadId();
+    cmd_state_reset();
+}
+/* Close + submit. A refused list is submitted all the same: the device is lost either way (skipping the submit left the
+ * NVIDIA driver with a queue that never moved again). What counts is that no illegal command gets in. */
+static void cl_end(void)
+{
+    const HRESULT hc = s_d3d.cmd_list->lpVtbl->Close(s_d3d.cmd_list);
+    const int open = s_cl_open; s_cl_open = 0;
+    if (FAILED(hc) || !open) { static u32 n = 0; if (n++ < 10) {
+        fprintf(stderr, "[D3D12-CHECK] the runtime refused this command list: Close 0x%08lX, open %d, last copy/barrier at line %d, "
+                        "%u illegal commands left out so far -> the graphics device will be lost\n", (unsigned long)hc, open, s_cl_last_line, s_cl_bad_n);
+        fflush(stderr); } }
+    ID3D12CommandList* cl[] = { (ID3D12CommandList*)s_d3d.cmd_list };
+    s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cl);
+}
 /* v59 RF_ASYNC: render-thread view of the frame being replayed (see render_frame()). */
 static D3D12DrawRecord s_draw_buf[3][MAX_DRAWS];
 /* v207 RF_TRIPLE (default 1; 0 = old double buffering): THREE record parities (vertex chunks, index buffer, per-draw
@@ -1195,7 +1312,7 @@ static void subvp_capture(u32 fi)
         bb[1].Transition.pResource   = s_subvp[i].res;
         bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
+        cl_barrier(__LINE__, 2, bb);
 
         D3D12_TEXTURE_COPY_LOCATION dstl = {0}, srcl = {0};
         dstl.pResource = s_subvp[i].res;
@@ -1207,13 +1324,13 @@ static void subvp_capture(u32 fi)
         box.bottom = s_subvp[i].y + s_subvp[i].h; box.back = 1;
         if (box.right > s_d3d.width)  box.right  = s_d3d.width;
         if (box.bottom > s_d3d.height) box.bottom = s_d3d.height;
-        s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dstl, 0, 0, 0, &srcl, &box);
+        cl_copy_tex(__LINE__, &dstl, 0, 0, 0, &srcl, &box);
 
         bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         bb[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
         bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
+        cl_barrier(__LINE__, 2, bb);
         { static int _n = 0; if (getenv("SUBVP_DBG") && (_n < 8 && _n++ < 8))
             fprintf(stderr, "[SUBVP] captured %ux%u from (%u,%u)%c",
                     s_subvp[i].w, s_subvp[i].h, s_subvp[i].x, s_subvp[i].y, 10); }
@@ -2382,9 +2499,7 @@ static void cap_readback_write(ID3D12Resource* res, u32 w, u32 h, u32 dxgi,
         return;
 
     wait_for_gpu();
-    s_d3d.cmd_allocators[fi]->lpVtbl->Reset(s_d3d.cmd_allocators[fi]);
-    s_d3d.cmd_list->lpVtbl->Reset(s_d3d.cmd_list, s_d3d.cmd_allocators[fi], NULL);
-    cmd_state_reset();
+    cl_begin(fi);
 
     D3D12_RESOURCE_BARRIER b = {0};
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -2393,7 +2508,7 @@ static void cap_readback_write(ID3D12Resource* res, u32 w, u32 h, u32 dxgi,
     if (prior != D3D12_RESOURCE_STATE_COPY_SOURCE) {
         b.Transition.StateBefore = prior;
         b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+        cl_barrier(__LINE__, 1, &b);
     }
 
     D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
@@ -2403,7 +2518,7 @@ static void cap_readback_write(ID3D12Resource* res, u32 w, u32 h, u32 dxgi,
     dst.PlacedFootprint.Footprint.Depth = 1; dst.PlacedFootprint.Footprint.RowPitch = pitch;
     src.pResource = res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     src.SubresourceIndex = 0;
-    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+    cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
         /* TEXUP_DBG=1: texture uploads per second. A cache that misses every
          * draw re-uploads megabytes per frame, which is the kind of GPU work
          * that trips a 2-second TDR while looking like nothing in a draw count. */
@@ -2420,12 +2535,10 @@ static void cap_readback_write(ID3D12Resource* res, u32 w, u32 h, u32 dxgi,
     if (prior != D3D12_RESOURCE_STATE_COPY_SOURCE) {
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         b.Transition.StateAfter  = prior;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+        cl_barrier(__LINE__, 1, &b);
     }
 
-    s_d3d.cmd_list->lpVtbl->Close(s_d3d.cmd_list);
-    ID3D12CommandList* cl[] = { (ID3D12CommandList*)s_d3d.cmd_list };
-    s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cl);
+    cl_end();
     wait_for_gpu();
 
     void* mp = NULL; D3D12_RANGE rr = {0, (SIZE_T)pitch * h};
@@ -2502,7 +2615,7 @@ static void cp_snap(const int* slots, int n, u32 op1)
         dst.PlacedFootprint.Footprint.Width = r->w; dst.PlacedFootprint.Footprint.Height = r->h;
         dst.PlacedFootprint.Footprint.Depth = 1; dst.PlacedFootprint.Footprint.RowPitch = pitch;
         src.pResource = r->res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-        s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+        cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
         s_cp[s_cp_n].op0 = s_cp_lastop; s_cp[s_cp_n].op1 = op1; s_cp[s_cp_n].slot = sl;
         s_cp[s_cp_n].off = r->off; s_cp[s_cp_n].w = r->w; s_cp[s_cp_n].h = r->h; s_cp[s_cp_n].dxgi = r->dxgi;
         s_cp[s_cp_n].bpp = bpp; s_cp[s_cp_n].pitch = pitch; s_cp[s_cp_n].rowb = r->w * bpp; s_cp[s_cp_n].rbo = o; s_cp_n++;
@@ -6680,7 +6793,7 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
         b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+        cl_barrier(__LINE__, 1, &b);
     }
     D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
     dst.pResource = t->res; dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -6696,7 +6809,7 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
         src.PlacedFootprint.Footprint.Width    = w;
         src.PlacedFootprint.Footprint.Height   = h;
         src.PlacedFootprint.Footprint.RowPitch = pitch;
-        s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+        cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
         for (u32 _l = 1; _l < _nlev; _l++) {   /* v146 */
             dst.SubresourceIndex = _f * _nlev + _l;
             src.PlacedFootprint.Offset = (_use_ring ? _roff : 0) + _mip_off[_f][_l];
@@ -6710,7 +6823,7 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
               src.PlacedFootprint.Footprint.Width  = _fp.Footprint.Width  ? _fp.Footprint.Width  : _lv[_l].w;
               src.PlacedFootprint.Footprint.Height = _fp.Footprint.Height ? _fp.Footprint.Height : _lv[_l].h; }
             src.PlacedFootprint.Footprint.RowPitch = _mip_pitch[_l];
-            s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+            cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
         }
     }
     {
@@ -6720,7 +6833,7 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
         b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
         b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+        cl_barrier(__LINE__, 1, &b);
     }
     /* SRV at heap slot 1+slot */
     D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
@@ -7932,7 +8045,7 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt)
                     csrc.PlacedFootprint.Footprint.Height   = h;
                     csrc.PlacedFootprint.Footprint.Depth    = 1;
                     csrc.PlacedFootprint.Footprint.RowPitch = pitch;
-                    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &cdst, 0, 0, 0, &csrc, NULL);
+                    cl_copy_tex(__LINE__, &cdst, 0, 0, 0, &csrc, NULL);
                 }
             }
         }
@@ -7943,7 +8056,7 @@ static int off_rt_get(u32 off, u32 w, u32 h, u32 rsx_fmt)
             b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
             b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-            s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+            cl_barrier(__LINE__, 1, &b);
             r->st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
         }
     }
@@ -8033,7 +8146,7 @@ static void off_rt_transition(int slot, D3D12_RESOURCE_STATES to)
     b.Transition.StateBefore = r->st;
     b.Transition.StateAfter  = to;
     b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+    cl_barrier(__LINE__, 1, &b);
     r->st = to;
 }
 
@@ -8066,12 +8179,12 @@ static void off_rt_feedback_copy(int slot)
     if (r->feedback_st != D3D12_RESOURCE_STATE_COPY_DEST) {
         b.Transition.StateBefore = r->feedback_st;
         b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+        cl_barrier(__LINE__, 1, &b);
     }
-    s_d3d.cmd_list->lpVtbl->CopyResource(s_d3d.cmd_list, r->feedback, r->res);
+    cl_copy_res(__LINE__, r->feedback, r->res);
     b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+    cl_barrier(__LINE__, 1, &b);
     r->feedback_st = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     off_rt_transition(slot, D3D12_RESOURCE_STATE_RENDER_TARGET);
 }
@@ -8143,7 +8256,7 @@ static void zs_transition(int i, D3D12_RESOURCE_STATES to)
     b.Transition.StateBefore = z->st;
     b.Transition.StateAfter  = to;
     b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+    cl_barrier(__LINE__, 1, &b);
     z->st = to;
 }
 /* v33: pass capture of a depth surface: both planes (depth, stencil) via copyable footprints.
@@ -8173,7 +8286,7 @@ static void cp_snap_zs(int zi, u32 op1)
         dst.pResource = s_cp_rb; dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
         dst.PlacedFootprint = lay[sb]; dst.PlacedFootprint.Offset = o;
         src.pResource = z->res; src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; src.SubresourceIndex = sb;
-        s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+        cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
         s_cp[s_cp_n].op0 = s_cp_lastop; s_cp[s_cp_n].op1 = op1; s_cp[s_cp_n].slot = 100 + zi * 2 + (int)sb;
         s_cp[s_cp_n].off = z->off; s_cp[s_cp_n].w = lay[sb].Footprint.Width; s_cp[s_cp_n].h = nrow[sb];
         s_cp[s_cp_n].dxgi = lay[sb].Footprint.Format; s_cp[s_cp_n].bpp = 0;
@@ -8518,16 +8631,15 @@ static void screen_copy_capture(u32 fi)
                 bb[1].Transition.pResource   = s_screen_copy;
                 bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
                 bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-                s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
+                cl_barrier(__LINE__, 2, bb);
 
-                s_d3d.cmd_list->lpVtbl->CopyResource(s_d3d.cmd_list,
-                    s_screen_copy, s_d3d.render_targets[fi]);
+                cl_copy_res(__LINE__, s_screen_copy, s_d3d.render_targets[fi]);
 
                 bb[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
                 bb[0].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
                 bb[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
                 bb[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-                s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, bb);
+                cl_barrier(__LINE__, 2, bb);
 
                 /* SCREENCOPY_DUMP=1: stage the captured image into the readback
                  * buffer so it can be written out and LOOKED AT. Claiming a
@@ -8541,7 +8653,7 @@ static void screen_copy_capture(u32 fi)
                       t.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
                       t.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
                       t.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                      s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &t);
+                      cl_barrier(__LINE__, 1, &t);
 
                       D3D12_TEXTURE_COPY_LOCATION cd = {0}, cs = {0};
                       cd.pResource = s_d3d.readback_buf;
@@ -8553,11 +8665,11 @@ static void screen_copy_capture(u32 fi)
                       cd.PlacedFootprint.Footprint.RowPitch = s_d3d.readback_pitch;
                       cs.pResource = s_screen_copy;
                       cs.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                      s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &cd, 0, 0, 0, &cs, NULL);
+                      cl_copy_tex(__LINE__, &cd, 0, 0, 0, &cs, NULL);
 
                       t.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
                       t.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-                      s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &t);
+                      cl_barrier(__LINE__, 1, &t);
                       s_sc_dump_pending = 1;
                   } }
             }
@@ -8640,7 +8752,7 @@ static void composite_present(u32 fi)
     b[1].Transition.pResource   = s_d3d.render_targets[fi];
     b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, b);
+    cl_barrier(__LINE__, 2, b);
 
     D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
     dl.pResource = s_d3d.render_targets[fi];
@@ -8650,13 +8762,13 @@ static void composite_present(u32 fi)
     D3D12_BOX box = {0};
     box.left = 0; box.top = 0; box.front = 0;
     box.right = cw; box.bottom = ch; box.back = 1;
-    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, &box);
+    cl_copy_tex(__LINE__, &dl, 0, 0, 0, &sl, &box);
 
     b[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
     b[0].Transition.StateAfter  = r->st;
     b[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     b[1].Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 2, b);
+    cl_barrier(__LINE__, 2, b);
 }
 
 
@@ -8711,7 +8823,7 @@ static void guest_fb_present(u32 fi)
     gb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     gb.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
     gb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &gb);
+    cl_barrier(__LINE__, 1, &gb);
 
     D3D12_TEXTURE_COPY_LOCATION dl = {0}, sl = {0};
     dl.pResource = s_d3d.render_targets[fi];
@@ -8723,11 +8835,11 @@ static void guest_fb_present(u32 fi)
     sl.PlacedFootprint.Footprint.Height   = gh;
     sl.PlacedFootprint.Footprint.Depth    = 1;
     sl.PlacedFootprint.Footprint.RowPitch = up_pitch;
-    s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dl, 0, 0, 0, &sl, NULL);
+    cl_copy_tex(__LINE__, &dl, 0, 0, 0, &sl, NULL);
 
     gb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
     gb.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &gb);
+    cl_barrier(__LINE__, 1, &gb);
 }
 
 
@@ -9485,9 +9597,7 @@ static void render_frame_exec(void)
     }
 
     /* Reset command allocator and list */
-    s_d3d.cmd_allocators[fi]->lpVtbl->Reset(s_d3d.cmd_allocators[fi]);
-    s_d3d.cmd_list->lpVtbl->Reset(s_d3d.cmd_list, s_d3d.cmd_allocators[fi], NULL);
-    cmd_state_reset();
+    cl_begin(fi);
     gq_frame_begin();   /* v199 GPUPROF */
     vc_exec_copies(s_rf_parity);   /* v60 VCACHE: misses of this frame land before any draw */
 
@@ -9558,7 +9668,7 @@ static void render_frame_exec(void)
                 src.PlacedFootprint.Footprint.Height   = h;
                 src.PlacedFootprint.Footprint.Depth    = 1;
                 src.PlacedFootprint.Footprint.RowPitch = pitch;
-                s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+                cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
 
                 D3D12_RESOURCE_BARRIER tb = {0};
                 tb.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -9566,7 +9676,7 @@ static void render_frame_exec(void)
                 tb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
                 tb.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
                 tb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &tb);
+                cl_barrier(__LINE__, 1, &tb);
 
                 D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
                 sv.Format = DXGI_FORMAT_R8_UNORM;
@@ -10219,7 +10329,7 @@ static void render_frame_exec(void)
     barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_PRESENT;
     barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
     barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-    s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &barrier);
+    cl_barrier(__LINE__, 1, &barrier);
 
     /* Get RTV handle for current frame */
     D3D12_CPU_DESCRIPTOR_HANDLE rtv_handle;
@@ -10977,14 +11087,14 @@ static void render_frame_exec(void)
                 bb.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
                 bb.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
                 bb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
-                s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &bb);
+                cl_barrier(__LINE__, 1, &bb);
                 D3D12_TEXTURE_COPY_LOCATION cd = {0}, cs = {0};
                 cd.pResource = s_d3d.render_targets[fi]; cd.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
                 cs.pResource = s_d3d.off_rt[last_disp_slot].res; cs.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &cd, 0, 0, 0, &cs, NULL);
+                cl_copy_tex(__LINE__, &cd, 0, 0, 0, &cs, NULL);
                 bb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
                 bb.Transition.StateAfter  = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &bb);
+                cl_barrier(__LINE__, 1, &bb);
                 off_rt_transition(last_disp_slot, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 cur_rt = 0x7FFF;   /* force the backbuffer rebind below */
                 { static int _n = 0; if ((_n < 3 && _n++ < 3))
@@ -11179,7 +11289,7 @@ static void render_frame_exec(void)
                 cdst.PlacedFootprint.Footprint.RowPitch = pitch;
                 csrc.pResource = r->res;
                 csrc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
-                s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &cdst, 0, 0, 0, &csrc, NULL);
+                cl_copy_tex(__LINE__, &cdst, 0, 0, 0, &csrc, NULL);
                 off_rt_transition(rt, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 s_rtsave_state = 1;
                 s_rtsave_w = r->w; s_rtsave_h = r->h;
@@ -11244,7 +11354,7 @@ skip_dump_consider: ;
         /* RT -> COPY_SOURCE, copy into the readback buffer, then -> PRESENT. */
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &barrier);
+        cl_barrier(__LINE__, 1, &barrier);
 
         D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
         dst.pResource = s_d3d.readback_buf;
@@ -11258,11 +11368,11 @@ skip_dump_consider: ;
         src.pResource = s_d3d.render_targets[fi];
         src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
         src.SubresourceIndex = 0;
-        s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &dst, 0, 0, 0, &src, NULL);
+        cl_copy_tex(__LINE__, &dst, 0, 0, 0, &src, NULL);
 
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_PRESENT;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &barrier);
+        cl_barrier(__LINE__, 1, &barrier);
     } else {
         /* End-of-frame fallback snapshot: used when the frame never contained a
          * reduced-viewport pass to capture mid-frame. */
@@ -11272,7 +11382,7 @@ skip_dump_consider: ;
         if (s_rf_present && black_probe_want()) {
             barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
             barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_SOURCE;
-            s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &barrier);
+            cl_barrier(__LINE__, 1, &barrier);
             D3D12_TEXTURE_COPY_LOCATION bd = {0}, bs = {0};
             bd.pResource = s_bp_buf; bd.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
             bd.PlacedFootprint.Offset = 0;
@@ -11282,25 +11392,23 @@ skip_dump_consider: ;
             bd.PlacedFootprint.Footprint.Depth    = 1;
             bd.PlacedFootprint.Footprint.RowPitch = s_bp_pitch;
             bs.pResource = s_d3d.render_targets[fi]; bs.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX; bs.SubresourceIndex = 0;
-            s_d3d.cmd_list->lpVtbl->CopyTextureRegion(s_d3d.cmd_list, &bd, 0, 0, 0, &bs, NULL);
+            cl_copy_tex(__LINE__, &bd, 0, 0, 0, &bs, NULL);
             barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
             barrier.Transition.StateAfter  = D3D12_RESOURCE_STATE_PRESENT;
-            s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &barrier);
+            cl_barrier(__LINE__, 1, &barrier);
             black_probe_note_frame();
         } else {
         /* Transition render target to PRESENT state */
         barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &barrier);
+        cl_barrier(__LINE__, 1, &barrier);
         }
     }
 
     /* Close and execute */
     rft_mark(RFT_TAIL1);
     gq_frame_end();   /* v199 GPUPROF */
-    s_d3d.cmd_list->lpVtbl->Close(s_d3d.cmd_list);
-    ID3D12CommandList* cmd_lists[] = {(ID3D12CommandList*)s_d3d.cmd_list};
-    s_d3d.cmd_queue->lpVtbl->ExecuteCommandLists(s_d3d.cmd_queue, 1, cmd_lists);
+    cl_end();
     rft_mark(RFT_SUBMIT);
 
     /* D3D12_IQ=1: drain the debug layer's message queue after submitting the
@@ -14881,7 +14989,7 @@ static void vc_exec_copies(int par)
         if (s_vc_state != 1) {
             b.Transition.StateBefore = s_vc_state == 2 ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : D3D12_RESOURCE_STATE_COMMON;
             b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_DEST;
-            s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+            cl_barrier(__LINE__, 1, &b);
             s_vc_state = 1;
         }
         for (u32 i = 0; i < n; ) {
@@ -14890,13 +14998,13 @@ static void vc_exec_copies(int par)
                    s_vc_cp[par][i].dst == c0.dst + c0.bytes) { c0.bytes += s_vc_cp[par][i].bytes; i++; }
             ID3D12Resource* src = c0.chunk == VCW_STAGE_CHUNK ? s_vcw_stage_res[par]   /* v192 worker staging */
                                 : c0.chunk < VP_MAX_CHUNKS ? s_vpc_res[par][c0.chunk] : NULL;
-            if (src) s_d3d.cmd_list->lpVtbl->CopyBufferRegion(s_d3d.cmd_list, s_vc_res, c0.dst, src, c0.src, c0.bytes);
+            if (src) cl_copy_buf(__LINE__, s_vc_res, s_vc_size, c0.dst, src, c0.src, c0.bytes);
         }
     }
     if (s_vc_state != 2) {
         b.Transition.StateBefore = s_vc_state == 1 ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON;
         b.Transition.StateAfter = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
-        s_d3d.cmd_list->lpVtbl->ResourceBarrier(s_d3d.cmd_list, 1, &b);
+        cl_barrier(__LINE__, 1, &b);
         s_vc_state = 2;
     }
 }
