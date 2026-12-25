@@ -455,6 +455,8 @@ int rsx_process_method(rsx_state* state, u32 method, u32 data)
     /* NV4097_SET_FREQUENCY_DIVIDER_OPERATION: per-attribute modulo/divide mask
      * for the frequency divisor (instancing). Captured for read_vp_vertex. */
     if (method == 0x00001FC0) { state->frequency_divider_op = data; return 0; }
+    /* NV4097_SET_VERTEX_DATA_BASE_INDEX (20 bits): see rsx_state.vertex_base_index. */
+    if (method == 0x0000173C) { state->vertex_base_index = data & 0xFFFFFu; return 0; }
 
     { static u32 s_sem_off = 0;
       if (method == 0x1D6C) { s_sem_off = data; return 0; }

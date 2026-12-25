@@ -317,6 +317,10 @@ typedef struct rsx_state {
      * (index = vertex % freq, repeats a mesh), clear = DIVIDE (index =
      * vertex / freq, advances once per instance). Instancing needs both. */
     u32 frequency_divider_op;
+    /* NV4097_SET_VERTEX_DATA_BASE_INDEX (0x173C): added to every index of an INDEXED draw before the vertex fetch;
+     * non-indexed draws do not use it. inFamous draws repeated shapes (map icons) as one draw per copy and moves this
+     * base by the mesh's vertex count each time. */
+    u32 vertex_base_index;
 
     /* Current draw state */
     u32 primitive_type;
