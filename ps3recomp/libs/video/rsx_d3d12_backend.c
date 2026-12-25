@@ -6755,13 +6755,14 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
 }
 /* Block-compressed textures whose size is not a multiple of 4. D3D12 cannot create them, so they were bound as NULL =
  * transparent black. inFamous uses 1x1 DXT1 "solid colour" textures for plain shapes: the player arrow and other
- * markers on the map and minimap were invisible. Small ones are decoded to RGBA8 here. One resource per CONTENT, never
+ * markers on the map and minimap were invisible. It also uses long strips (256x1, 1024x1), for example for the colour of
+ * point lights over their life. Both are decoded to RGBA8 here. One resource per CONTENT, never
  * rewritten and never freed: a guest change selects another entry, so no draw of an earlier frame can see a
  * half-updated one. TEX_BC_TINY=0 = NULL as before. */
 #include "rsx_bc_decode.h"
 #define TBC_MAX 512                       /* power of two; a frame uses fewer than ten */
-#define TBC_DIM 16u                       /* largest width / height handled */
-#define TBC_SRC 256u                      /* guest bytes: 16x16 in BC3 */
+#define TBC_DIM 1024u                     /* largest width / height handled */
+#define TBC_SRC 4096u                     /* most guest bytes: 1024x1..4 in BC3 */
 static struct { ID3D12Resource* res; u16 w, h; u8 bc; u32 hsh; u8* src; } s_tbc[TBC_MAX];
 static int s_tbc_n = 0;
 static ID3D12Resource* tiny_bc_get(u32 off, u32 w, u32 h, u32 basef)
@@ -6773,6 +6774,7 @@ static ID3D12Resource* tiny_bc_get(u32 off, u32 w, u32 h, u32 basef)
     const int bc = (int)(basef - 0x85u);                    /* 0x86 / 0x87 / 0x88 = BC1 / BC2 / BC3 */
     if (!w || !h || w > TBC_DIM || h > TBC_DIM) return NULL;
     const u32 bs = bc == 1 ? 8u : 16u, bw = (w + 3u) / 4u, bh = (h + 3u) / 4u, nb = bw * bh * bs;
+    if (nb > TBC_SRC) return NULL;
     u8 src[TBC_SRC]; memcpy(src, vm_base + off, nb);
     u64 hl = w * 31u + h * 131u + (u32)bc;
     for (u32 i = 0; i < nb; i += 8) { u64 q; memcpy(&q, src + i, 8); hl = (hl ^ q) * 0x9E3779B97F4A7C15ull; hl ^= hl >> 32; }
