@@ -455,7 +455,7 @@ forbid = [
 # `infamous-installer update` and the setup's "Update now": where new versions come from. The repository
 # is the curated github/ working copy (publish-github.cmd pushes it). Only files whose content differs are downloaded.
 [update]
-repo = "dombom645/inFAMOUSreborn-tuned"
+repo = "whompay/inFAMOUSreborn"
 branch = "main"
 # Folder inside the repository that holds this tree ("" = the repository root).
 path = ""

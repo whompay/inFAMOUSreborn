@@ -1,23 +1,24 @@
-# inFAMOUSreborn Tuned
+# inFamous PC
 
-A fork of [inFAMOUSreborn](https://github.com/whompay/inFAMOUSreborn) by whompay and contributors, with performance
-improvements and bug fixes. The port itself is their work. This version builds on it and is published with the
-developer's permission.
-
-> Report problems with this version **here**, not in the original repository.
+> **Official repo: [github.com/whompay/inFAMOUSreborn](https://github.com/whompay/inFAMOUSreborn).**
+> Only download inFamous.exe from the [Releases page](https://github.com/whompay/inFAMOUSreborn/releases) here.
+> Forks are not supported, and bugs from forks won't be fixed.
 
 An unofficial native Windows port of **inFamous** (PlayStation 3, 2009, European
-release `BCES00220`). The game's PowerPC (PPU) and SPU code is statically
+releases `BCES00220` and `BCES00609`). The game's PowerPC (PPU) and SPU code is statically
 recompiled to x86-64 C/C++ with [ps3recomp](https://github.com/sp00nznet/ps3recomp),
 so it runs as a normal Windows program rather than under an emulator.
 
 **You need your own copy of the game.** You build the game yourself, on your own PC, from that copy. The game and
 its data files are not included here; the patches quote parts of its translated code.
 
-## What this version changes
+## What's new
+
+The performance work and most of the fixes below were made by **[dombom645](https://github.com/dombom645)** in
+[inFAMOUSreborn-tuned](https://github.com/dombom645/inFAMOUSreborn-tuned), which is now part of this project.
 
 - **Much higher frame rates.** On the test PC (8-core CPU, mid-range RTX card, 1080p) the busy plaza at the
-  start went from 38.5 fps in the original to about 155 fps. Other PCs will see other numbers.
+  start went from 38.5 fps in the previous version to about 155 fps. Other PCs will see other numbers.
   The heaviest parts of the game's code are rewritten by hand, unmoving scenery and its shadows are no
   longer sent to the graphics card from scratch every frame, and more work runs in parallel.
 - **Less CPU work.** Unlimited, that mostly turns into a higher frame rate. With a frame rate limit it means a less
@@ -30,20 +31,19 @@ its data files are not included here; the patches quote parts of its translated 
 - **Mods and saves in the launcher:** add mods and switch them before you play, back up saves and go back to an earlier one.
 - **Options:** shadow quality and distance, distance blur, detail distances, frame rate limits up to 240, controller
   dead zones and camera acceleration, skip intro, FSR 1.0 (built in) and DLSS / DLAA (optional,
-  [see below](#dlss-and-fsr-optional)). The original supports DLSS too; this version makes it work better in areas
-  without power.
+  [see below](#dlss-and-fsr-optional)). DLSS works better than before in areas without power.
 - **Graphics settings apply while you play.** The menu moves to the side, so you can see the change right away.
 
-**This is a test version, and the whole game has not been tested yet.** So far the first 9 missions and most of the
-side missions on the first island have been completed, and only on an Evil playthrough. Later missions and a Good
-playthrough may have unknown problems. If you find one, please report it
-[here](https://github.com/dombom645/inFAMOUSreborn-tuned/issues) and say which mission you were in.
+**The whole game has not been tested with these changes yet.** So far the first 9 missions and most of the side missions
+on the first island have been completed, and only on an Evil playthrough. Later missions and a Good playthrough may have
+unknown problems. If you find one, please report it [here](https://github.com/whompay/inFAMOUSreborn/issues) and say
+which mission you were in.
 
 Known problem: the game froze once in a long session, and the cause has not been found.
 
 ## Install
 
-1. Download **inFamous.exe** from the [Releases page](https://github.com/dombom645/inFAMOUSreborn-tuned/releases) and start it.
+1. Download **inFamous.exe** from the [Releases page](https://github.com/whompay/inFAMOUSreborn/releases) and start it.
    Windows may warn about an unknown publisher, because the program is not signed.
 2. Follow the pages: it checks for Python and the C++ build tools (and can install them for you), asks for your own
    copy of the game (a disc image or a game folder) and where to install.
@@ -51,7 +51,7 @@ Known problem: the game froze once in a long session, and the cause has not been
    it continues where it stopped.
 
 From then on **inFamous.exe** is the game's launcher: **Play**, **Settings**, **Mods**, **Saves** and **Updates**. An installation made with
-the original version's Setup is separate. Install this version into its own folder.
+an older Setup can be updated in place (see [Updating](#updating)).
 
 Without the window: download this repository (**Code**, then **Download ZIP**), unpack it where the game should live and run
 
@@ -64,16 +64,17 @@ installer\bin\infamous-installer.exe install --root . --game "D:\Dumps\inFamous"
 Open **Updates** in the launcher. It compares every file with this repository, downloads only what changed, regenerates
 the game code only if needed and recompiles only the affected parts. **Repair** on the same page checks the
 game code and builds what is missing or damaged again. `Update inFamous.cmd` in the install folder does the same as **Update now** without the window.
+An install from an older Setup updates the same way; the first time, it regenerates the game code and compiles everything again.
 
 ## Requirements
 
-- Your own inFamous disc dump, European release (`BCES00220`).
+- Your own inFamous disc dump, European release (`BCES00220` or `BCES00609`).
 - Windows 10 or 11 (64-bit) and a GPU with Direct3D 12 support.
 - A CPU with AVX2: Intel Core since 2013 or any AMD Ryzen. Many Pentium and Celeron models do not have it.
   On a CPU without AVX2 the installer builds a slower version by itself (it still needs SSE4.1). **That version is
   experimental.** It has only been run on the test PC, where it reached about 80% of the normal version's frame rate.
   Nobody has tried it on a real older CPU yet, so a report either way helps.
-- This version has been tested on one PC, and an earlier build also ran on a second one (Ryzen 7 5700X, RTX 3080 Ti).
+- The new version has been tested mainly on one PC, and an earlier build also ran on a second one (Ryzen 7 5700X, RTX 3080 Ti).
   Both have 8-core, 16-thread CPUs.
 - [Python 3.10+](https://www.python.org/downloads/) with "Add python.exe to
   PATH" ticked.
@@ -185,7 +186,7 @@ The game can use NVIDIA DLSS / DLAA or AMD FSR for upscaling, and AMD FSR frame 
 They are not included in the download because NVIDIA and AMD distribute their SDKs themselves,
 but both are free and take a few minutes to add. Only FSR 1.0 is built in and needs none of this.
 
-These steps come from the original project and have not been tested with this version's launcher yet.
+These steps have not been tested with the new launcher yet.
 
 - **DLSS** needs an NVIDIA RTX graphics card.
 - **FSR** works on any modern GPU (NVIDIA, AMD or Intel). FSR 4 needs a Radeon RX 9000 card;
@@ -239,17 +240,19 @@ layout from step 2, then repeat step 3.
 |---|---|
 | `ps3recomp` | The recompiler toolkit and runtime: PPU and SPU lifters, HLE system libraries, RSX on Direct3D 12, audio and input |
 | `infamous-recomp` | The inFamous-specific parts: program entry, game stubs and fixes, asset tools |
-| `installer` | The installer: reads the disc, regenerates the code from your game, applies `installer/base-patches`, runs this version's passes, builds |
+| `installer` | The installer: reads the disc, regenerates the code from your game, applies `installer/base-patches`, runs the performance passes, builds |
 | `installer/infamous.toml` | Everything about the game and the port: pipeline steps, generated files, build and launch settings |
-| `installer/base-patches` | The original port's patches for the lifted code, and the hashes of its files |
+| `installer/base-patches` | The port's base patches for the lifted code, and the hashes of its files |
 | `installer/generated.lock` | Hashes of the finished generated files |
 | `infamous-recomp/spu/*/native.h`, `infamous-recomp/main_*.h` | Hand-written replacements for the heaviest parts of the game code |
 
 ## Credits
 
-- [whompay and the contributors of inFAMOUSreborn](https://github.com/whompay/inFAMOUSreborn), who made the port this fork is based on.
+- **[dombom645](https://github.com/dombom645)**, for the performance rewrite, the new launcher, picture mods and many fixes
+  ([inFAMOUSreborn-tuned](https://github.com/dombom645/inFAMOUSreborn-tuned)).
+- [alicezuberg930](https://github.com/alicezuberg930), for finding and fixing the cause of a "device lost" black screen (#100).
 - [ps3recomp](https://github.com/sp00nznet/ps3recomp) by sp00nznet and
   contributors (see [ps3recomp/CONTRIBUTORS.md](ps3recomp/CONTRIBUTORS.md)).
 - [RPCS3](https://rpcs3.net), used to decrypt the game executable.
 - Sucker Punch Productions, for the game.
-- [Lorenzo Aiello](https://github.com/aiellolorenzo23) and [ibrahimpuri](https://github.com/ibrahimpuri), who supported the original project.
+- [Lorenzo Aiello](https://github.com/aiellolorenzo23) and [ibrahimpuri](https://github.com/ibrahimpuri), for their support.

@@ -480,7 +480,7 @@ pub fn location_problem(dir: &Path, repo: Option<&str>) -> Option<String> {
 pub fn default_location(title: &str, repo: Option<&str>) -> PathBuf {
     let d = games_folder().join(format!("{title} PC"));
     if location_problem(&d, repo).is_some() {
-        return games_folder().join(format!("{title} Tuned"));
+        return games_folder().join(format!("{title} Reborn"));
     }
     d
 }

@@ -951,7 +951,7 @@ mod manifest_tests {
         let m = shipped_manifest();
         assert_eq!(
             m.update_repo.as_deref(),
-            Some("dombom645/inFAMOUSreborn-tuned")
+            Some("whompay/inFAMOUSreborn")
         );
         assert_eq!(m.update_branch, "main");
         assert_eq!(m.update_path, "");
