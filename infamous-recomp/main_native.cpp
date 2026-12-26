@@ -457,6 +457,7 @@ extern "C" extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;   /* ppu_loader.cp
 #include "main_char.h"
 extern "C" { extern volatile int g_lab_far; }
 #include "main_char2.h"
+#include "main_cmds.h"
 
 void func_00284BC8(ppu_context* ctx); void func_00369698(ppu_context* ctx); void func_00026970(ppu_context* ctx); void func_00369118(ppu_context* ctx); void func_00385F48(ppu_context* ctx); void func_001E1B78(ppu_context* ctx); void func_00383F48(ppu_context* ctx); void func_000D12C0(ppu_context* ctx);
 static const NatEntry kNat[] = { { PGM(0x369118), func_00369118, n_369118, NAT_R3 }, { PGM(0x385F48), func_00385F48, n_385F48, 0 }, { PGM(0x1E1B78), func_001E1B78, n_1E1B78, 0 },

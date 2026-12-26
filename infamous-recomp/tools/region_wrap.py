@@ -8,7 +8,7 @@ ENC = {0x141EFC, 0x341EFC, 0x441EFC, 0x4032C, 0x4034C, 0xC0330, 0xC0350, 0x20000
        0x41EFC, 0x80314, 0x41FC0, 0x4183C, 0x690000, 0xB0608, 0xFFFFF, 0x800B80, 0x41E9C, 0x41680, 0x3F0000, 0x180000, 0x700000, 0x800000, 0x300001, 0x20000, 0x100000, 0x1F0003, 0x3FFFF, 0x1FFFF, 0x80000, 0xF0000}
 ALL = None   # every candidate but ENC; otherwise only these
 FILES = {P + 'car_v233.h': ALL, P + 'infamous_clock_probe.h': ALL, P + 'main_anim.h': ALL, P + 'main_script.h': ALL, P + 'main_tree.h': ALL, P + 'main_jump.h': ALL, P + 'main_scene.h': ALL,
-         P + 'main_far.h': ALL, P + 'main_phys.h': ALL, P + 'main_char.h': ALL, P + 'main_load.h': ALL, P + 'zone_load.cpp': ALL, P + 'main_native.cpp': ALL, P + 'main_walk.h': ALL, P + 'launch_rec.h': ALL,
+         P + 'main_far.h': ALL, P + 'main_phys.h': ALL, P + 'main_char.h': ALL, P + 'main_load.h': ALL, P + 'main_cmds.h': ALL, P + 'zone_load.cpp': ALL, P + 'main_native.cpp': ALL, P + 'main_walk.h': ALL, P + 'launch_rec.h': ALL,
          P + 'main_char2.h': {'not': {0x397000, 0x3FC00, 0x1C000}}, P + 'main_draw.h': {0x78BFC0}, P + 'main_fx.h': {0x361A30, 0x362680, 0x78BFC0},
          P + 'anim_par.cpp': {0x78BFC0, 0x28554, 0x3FF4E8, 0x3FFC10, 0x3FED18, 0x4FCC00, 0x4FCC08, 0x4BBFA8},
          P + 'stubs.cpp': {0x78BFC0, 0x77C170, 0x28554}, P + 'main_native_dev.h': ALL,

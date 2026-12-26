@@ -25,7 +25,8 @@ its data files are not included here; the patches quote parts of its translated 
 - **Fewer stutters** while the city loads in, and shaders are prepared before the game starts.
 - **Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
   crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall at high frame rates,
-  and shadows of whole buildings flickering at long draw distances.
+  shadows of whole buildings flickering at long draw distances, and the picture standing still for seconds in very busy
+  views at a high detail distance.
 - **Better picture with DLSS / DLAA:** cars, people and the train are less blurry in the distance, pedestrians are no longer
   transparent at a distance, and trash on the water at the coast no longer flashes black.
 - **The US disc works too**, not only the European one.
@@ -43,8 +44,8 @@ its data files are not included here; the patches quote parts of its translated 
   and FSR too, but the files have to be added by hand; this version also makes DLSS work better in areas without power.
 - **Graphics settings apply while you play.** The menu moves to the side, so you can see the change right away.
 
-**This is a test version, and the whole game has not been tested yet.** So far the first 9 missions and most of the
-side missions on the first island have been completed, and only on an Evil playthrough. Later missions and a Good
+**This is a test version, and the whole game has not been tested yet.** So far the story up to mission 16 and most of
+the side missions on the first island have been completed, and only on an Evil playthrough. Later missions and a Good
 playthrough may have unknown problems. If you find one, please report it
 [here](https://github.com/dombom645/inFAMOUSreborn-tuned/issues) and say which mission you were in.
 
@@ -241,7 +242,8 @@ inside). Then click **Repair** on the launcher's **Updates** page.
 - [ps3recomp](https://github.com/sp00nznet/ps3recomp) by sp00nznet and
   contributors (see [ps3recomp/CONTRIBUTORS.md](ps3recomp/CONTRIBUTORS.md)).
 - [RPCS3](https://rpcs3.net), used to decrypt the game executable.
-- [Drakfix](https://github.com/Drakfix), who found that the graphics code reserved far more room than it used at long draw distances.
+- [Drakfix](https://github.com/Drakfix), who found that the graphics code reserved far more room than it used at long draw distances, and that
+  the game runs out of room for its drawing commands there.
 - The controller icons use the font [Libre Franklin](https://github.com/googlefonts/Libre-Franklin) (SIL Open Font License,
   [text](infamous-recomp/tools/fonts/OFL.txt)).
 - DLSS is technology of NVIDIA, FSR of AMD. Neither company is connected with this project.

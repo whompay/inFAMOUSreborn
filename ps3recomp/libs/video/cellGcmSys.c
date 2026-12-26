@@ -4265,6 +4265,15 @@ static void gcm_publish_offset_tables(void)
     }
 }
 
+/* local: memory of the port's own (main_cmds.h) for the RSX to read, at an offset nobody uses. 0 = not possible */
+int ps3_gcm_map_own(u32 ea, u32 io, u32 size)
+{
+    for (u32 p = 0; p < size >> 20; p++) if (s_io_address_table[(ea >> 20) + p] != 0xFFFF || s_ea_address_table[(io >> 20) + p] != 0xFFFF) return 0;
+    if (vm_commit(ea, size) != CELL_OK || cellGcmMapEaIoAddress(ea, io, size) != CELL_OK) return 0;
+    gcm_publish_offset_tables();   /* the title and its jobs look addresses up in the copy */
+    return 1;
+}
+
 s32 cellGcmGetOffsetTable(CellGcmOffsetTable* table)
 {
     u32 ea = (u32)(uintptr_t)table;

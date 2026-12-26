@@ -25,7 +25,7 @@ uint32_t g_sys_mem_bump_ptr = 0;
  * against an RPCS3 boot log of Yakuza: Dead Souls); the window is outside
  * the pre-committed main region, so pages are committed on demand. */
 #define SYS_MEM_ALLOC_BASE  0x40000000u
-#define SYS_MEM_ALLOC_END   0x50000000u
+#define SYS_MEM_ALLOC_END   0x4E000000u   /* 224 MB, a title can have 213. local: above it is the port's own: 0x4E000000 rsx_gfxset.h (VIS_POOL), 0x4E800000 main_cmds.h (CMDBUF) */
 
 static uint32_t s_total_allocated = 0;
 

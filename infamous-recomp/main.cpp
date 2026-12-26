@@ -69,6 +69,7 @@ void     ppu_hle_init(void);                  /* firmware import NID -> HLE hand
 void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initialize_tls, ...) */
 void     ppu_fs_register(void);               /* cellFs over the real game directory */
 void     lv2_init_syscalls(void);             /* the lv2 syscall table */
+void     cmd_room_init(void);                 /* main_cmds.h: more room for drawing commands */
 int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
 
 /* This project's own: load whatever real system PRX modules the title needs
@@ -1032,6 +1033,7 @@ int main(int argc, char** argv)
     ppu_sysprx_register();   /* boot-critical CRT */
     ppu_fs_register();       /* cellFs over the game directory */
     lv2_init_syscalls();     /* the lv2 syscall table */
+    cmd_room_init();         /* main_cmds.h */
 
     { const int r = ppu_replay_main(); if (r) { fflush(stdout); PGO_SAVE(); ExitProcess((UINT)(r - 1)); } }   /* PPU_REPLAY: offline test of rewritten game functions */
 
