@@ -43,7 +43,7 @@ const uiov_trainer_api* volatile g_uiov_trainer = 0;
 #include <limits.h>
 
 #define UIOV_VW_H      720.0f     /* virtual layout height; width follows the backbuffer aspect */
-#define UIOV_MAX_VERTS 12000
+#define UIOV_MAX_VERTS 24000
 #define UIOV_FRAMES    3
 
 typedef struct { float x, y, u, v, r, g, b, a; } UVert;
@@ -277,6 +277,27 @@ static void rect(float x0, float y0, float x1, float y1, const float c0[4], cons
     quad_uv(x0, y0, x1, y1, u, v, u, v, c0, c1, horiz);
 }
 static void rgba(float o[4], float r, float g, float b, float a) { o[0] = r; o[1] = g; o[2] = b; o[3] = a; }
+/* a line through n points (x, y, colour each), w thick, with soft edges one pixel wide */
+typedef struct { float x, y, c[4]; } LPt;
+static void line_strip(const LPt* p, int n, float w)
+{
+    const float u = (s_wx + 0.5f) / s_aw, v = (s_wy + 0.5f) / s_ah, in = w * 0.5f, out = in + 1.0f / s_k; float ox = 0, oy = 0, px = 0, py = 0;
+    for (int i = 0; i < n; i++) {
+        /* at a bend both pieces share the direction in between; it reaches a little further there, at most double */
+        float ax = 0, ay = 0, bx = 0, by = 0;
+        if (i > 0) { const float dx = p[i].x - p[i - 1].x, dy = p[i].y - p[i - 1].y, k = 1.0f / sqrtf(dx * dx + dy * dy + 1e-12f); ax = -dy * k; ay = dx * k; }
+        if (i < n - 1) { const float dx = p[i + 1].x - p[i].x, dy = p[i + 1].y - p[i].y, k = 1.0f / sqrtf(dx * dx + dy * dy + 1e-12f); bx = -dy * k; by = dx * k; }
+        if (!i) { ax = bx; ay = by; } if (i == n - 1) { bx = ax; by = ay; }
+        ox = ax + bx; oy = ay + by; { const float l = ox * ox + oy * oy, k = l > 1.0f ? 2.0f / l : 2.0f / (sqrtf(l) + 1e-6f); ox *= k; oy *= k; }
+        if (i && s_nv + 18 <= UIOV_MAX_VERTS) {
+            static const float side[4] = { -1, -1, 1, 1 }, a[4] = { 0, 1, 1, 0 }; const LPt* q[2] = { &p[i - 1], &p[i] }; const float nx[2] = { px, ox }, ny[2] = { py, oy };
+            UVert e[2][4];
+            for (int j = 0; j < 2; j++) for (int k = 0; k < 4; k++) { const float d = side[k] * (a[k] ? in : out); const UVert t = { q[j]->x + nx[j] * d, q[j]->y + ny[j] * d, u, v, q[j]->c[0], q[j]->c[1], q[j]->c[2], q[j]->c[3] * a[k] }; e[j][k] = t; }
+            for (int k = 0; k < 3; k++) { UVert* o = s_v + s_nv; o[0] = e[0][k]; o[1] = e[1][k]; o[2] = e[0][k + 1]; o[3] = e[0][k + 1]; o[4] = e[1][k]; o[5] = e[1][k + 1]; s_nv += 6; }
+        }
+        px = ox; py = oy;
+    }
+}
 
 static unsigned utf8_next(const unsigned char** p)
 {
@@ -593,6 +614,7 @@ static MItem s_mi[] = {
     { "BACK_BUFFERS",    "Buffering",          0, 2, { "3", "2" }, { "Triple", "Double" } },
     { "UI_FPS_CAP",      "Frame Rate Limit",   0, 16, { "0", "240", "200", "180", "165", "144", "120", "100", "90", "82", "72", "60", "50", "45", "40", "30" },
                                                      { "Off", "240 FPS", "200 FPS", "180 FPS", "165 FPS", "144 FPS", "120 FPS", "100 FPS", "90 FPS", "82 FPS", "72 FPS", "60 FPS", "50 FPS", "45 FPS", "40 FPS", "30 FPS" } },   /* v209b: Auto removed; local: 72..240 added, stays a < > row (mi_slider) */
+    { "LOW_LATENCY",     "Low Latency",        0, 4, { "0", "1", "2", "3" }, { "Off", "On", "On + NVIDIA Reflex", "On + Reflex Boost" } },   /* rsx_reflex.h; the last two only where the driver has Reflex (menu_open) */
     { "KBM_GLYPHS",      "Button Prompts",     0, 3, { "1", "0", "2" }, { "Automatic", "Controller", "Keyboard & Mouse" } },
     /* local: our own button icons (rsx_padicons.h, tools/make_pad_icons.py), order = PAD_KIND_* in pad_sdl3.h */
     { "PAD_ICONS",       "Controller Icons",   0, 9, { "auto", "original", "ds3", "ds4", "ds5", "x360", "xone", "xser", "swpro" },
@@ -657,10 +679,11 @@ static int mi_live_gfx(const char* k)   /* the graphics settings rsx_gfxset.h sw
     for (int i = 0; i < (int)(sizeof g / sizeof g[0]); i++) if (!strcmp(k, g[i])) return 1;
     return 0;
 }
+int rsx_reflex_available(void); extern volatile int g_set_reflex;
 static int mi_tab(int i)
 {
     const char* k = s_mi[i].key;
-    static const char* const video[] = { "FULLSCREEN", "RES_SCALE", "UPSCALER", "FSR_FG", "PRESENT_VSYNC", "BACK_BUFFERS", "UI_FPS_CAP" };
+    static const char* const video[] = { "FULLSCREEN", "RES_SCALE", "UPSCALER", "FSR_FG", "PRESENT_VSYNC", "BACK_BUFFERS", "UI_FPS_CAP", "LOW_LATENCY" };
     if (i >= MOD_0) return *k ? TAB_MODS : -1;
     if (!strncmp(k, "PAD_", 4) || !strcmp(k, "KBM_GLYPHS")) return TAB_CONTROLS;
     for (int v = 0; v < (int)(sizeof video / sizeof video[0]); v++) if (!strcmp(k, video[v])) return TAB_VIDEO;
@@ -681,6 +704,7 @@ static const char* mi_help(int i)
         { "PRESENT_VSYNC",   "Waits for the screen: no torn pictures, but never faster than its refresh rate." },
         { "BACK_BUFFERS",    "Double can be a little more responsive with VSync on; triple is usually smoother." },
         { "UI_FPS_CAP",      "Highest frame rate. A limit saves power and heat." },
+        { "LOW_LATENCY",     "Starts each frame as late as possible, so the picture follows the controller sooner. Helps most without a frame rate limit when the GPU is the bottleneck." },
         { "FSR_FG",          "AMD frame generation: one made-up frame between two real ones." },
         { "SHADOWS",         "Off puts everything in full light. Only for comparing or very weak GPUs." },
         { "SHADOW_RES",      "Finer shadows: thin things like power lines keep theirs. Costs GPU time." },
@@ -758,6 +782,7 @@ static void menu_apply(int i, HWND hwnd)
     }
     else if (!strcmp(m->key, "PRESENT_VSYNC")) g_set_vsync = atoi(v);
     else if (!strcmp(m->key, "UI_FPS_CAP")) g_ui_fps_cap = atoi(v);
+    else if (!strcmp(m->key, "LOW_LATENCY")) g_set_reflex = atoi(v) > 0 ? atoi(v) + 3 : 0;   /* 4 ours, 5 + Reflex, 6 + boost */
     else if (!strcmp(m->key, "CUTSCENE_SKIP")) g_ui_comic_skip = atoi(v);
     else if (!strcmp(m->key, "KBM_GLYPHS")) g_ui_kbm_glyphs = atoi(v);
     else if (!strcmp(m->key, "PAD_ICONS")) g_ui_pad_icons = m->cur;
@@ -828,6 +853,7 @@ static void side_tick(void)
 }
 static void menu_open(void)
 {
+    if (!rsx_reflex_available()) for (int i = 0; i < MI_N; i++) if (!strcmp(s_mi[i].key, "LOW_LATENCY")) { s_mi[i].n = 2; if (s_mi[i].cur > 1) s_mi[i].cur = 1; }
     s_menu_open = 1; g_uiov_menu_open = 1; menu_set_tab(s_menu_tab); s_menu_confirm = 0; s_menu_t_open = GetTickCount64();
     s_menu_prev = 0xFFFFFFFFu;
     fprintf(stderr, "[settings] menu open\n");
@@ -1441,6 +1467,9 @@ static void hf_frame(float ms)
     if (ms > 1000.0f) return;   /* loading, window moved */
     s_hf[s_hf_i & (HF_N - 1)] = ms; s_hf_i++; if (s_hf_n < HF_N) s_hf_n++;
 }
+/* rsx_pace.h: a picture goes to the screen, at this time in ms. Timed there and not while the overlay is drawn, which happens at a
+ * different moment of every frame: the graph then showed differences the screen never had. */
+void uiov_frame_shown(double ms) { static double last = 0; if (last > 0) hf_frame((float)(ms - last)); last = ms; }
 static double s_fps_val = 0.0;
 static void fps_log(double v)   /* PS3_TELEM: how steady the shown number is, every 10 s */
 {
@@ -1457,7 +1486,6 @@ static void fps_tick(void)
     LARGE_INTEGER t; QueryPerformanceCounter(&t);
     if (!f.QuadPart) { QueryPerformanceFrequency(&f); t0 = t; }
     n++;
-    { static LARGE_INTEGER tp; if (tp.QuadPart) hf_frame((float)((double)(t.QuadPart - tp.QuadPart) * 1000.0 / (double)f.QuadPart)); tp = t; }
     const double dt = (double)(t.QuadPart - t0.QuadPart) / (double)f.QuadPart;
     if (dt >= 0.5) { s_fps_val = n / dt; n = 0; t0 = t; fps_log(s_fps_val); if (g_uiov_show_fps == 2) { hf_lows(); hf_cpu(); } }
 }
@@ -1543,22 +1571,26 @@ static void hud_detail(void)
     hud_text(r, y0 + 11.0f, 18.0f, wt, 1, "%.1f ms", ms);
     hud_text(l, y0 + 40.0f, 15.0f, gr, 0, "1%% low"); hud_text(x0 + HP_W * 0.47f, y0 + 40.0f, 15.0f, wt, 1, s_hf_low1 > 0 ? "%.0f" : "-", s_hf_low1);
     hud_text(x0 + HP_W * 0.55f, y0 + 40.0f, 15.0f, gr, 0, "0.1%% low"); hud_text(r, y0 + 40.0f, 15.0f, wt, 1, s_hf_low01 > 0 ? "%.0f" : "-", s_hf_low01);
-    {   /* the last 244 frames, newest on the right; one bar = one frame, its height = its time */
-        const float gy0 = y0 + 62.0f, gy1 = gy0 + 48.0f, gh = gy1 - gy0; const int n = (int)(r - l);
+    {   /* the last 244 frames as a line, newest on the right; higher = longer */
+        const float gy0 = y0 + 62.0f, gy1 = gy0 + 48.0f, gh = gy1 - gy0; const int n = (int)(r - l) + 1; static LPt p[512];
         float mx = 0; double sum = 0; int m = 0;
-        for (int i = 0; i < n && i < (int)s_hf_n; i++) { const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)]; if (f > mx) mx = f; sum += f; m++; }
-        const float mean = m ? (float)(sum / m) : 0; static const float tops[] = { 10.0f, 20.0f, 35.0f, 50.0f, 100.0f, 200.0f, 1000.0f };
-        int k = 0; while (k < 6 && tops[k] < mx * 1.05f) k++;
+        for (int i = 0; i < n && i < 512 && i < (int)s_hf_n; i++) { const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)]; if (f > mx) mx = f; sum += f; m++; }
+        const float mean = m ? (float)(sum / m) : 0; static const float tops[] = { 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 500, 1000 }; static int k = 3; static float top = 20.0f;
+        /* the scale: an even line sits a little above the middle. It grows at once when it has to, shrinks only when a lot is free, and glides */
+        const float need = mx * 1.08f > mean * 1.5f ? mx * 1.08f : mean * 1.5f;
+        while (k < 12 && tops[k] < need) k++; while (k > 0 && tops[k - 1] > need * 1.15f) k--;
+        if (s_hf_n < 3) top = tops[k]; else top += (tops[k] - top) * (tops[k] > top ? 0.30f : 0.06f);
         s_hf_top = tops[k];
-        rgba(c, 1, 1, 1, 0.07f); rect(l, gy0, r, gy1, c, c, 0);
+        rgba(c, 1, 1, 1, 0.05f); rect(l, gy0, r, gy1, c, c, 0);
+        rgba(c, 1, 1, 1, 0.09f); for (int i = 0; i <= 4; i++) { const float y = gy0 + gh * 0.25f * (float)i; rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); }
+        if (top > 16.7f && top < 60.0f && fabsf(mean - 16.667f) > 3.0f) { const float y = gy1 - gh * 16.667f / top; rgba(c, 1, 1, 1, 0.28f); rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); hud_text(l + 2.0f, y - 12.5f, 11.0f, gr, 0, "60 FPS"); }
         for (int i = 0; i < m; i++) {
-            const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)], h = f >= s_hf_top ? gh : gh * f / s_hf_top;
-            if (f > mean * 2.5f && f > 12.0f) rgba(c, 1.0f, 0.42f, 0.38f, 1); else if (f > mean * 1.5f && f > 8.0f) rgba(c, 1.0f, 0.80f, 0.35f, 1); else rgba(c, 0.36f, 0.72f, 1.0f, 0.9f);
-            rect(r - 1.0f - (float)i, gy1 - h, r - (float)i, gy1, c, c, 0);
+            const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)], h = f >= top ? gh : gh * f / top, a = i > n - 45 ? 0.15f + 0.85f * (float)(n - 1 - i) / 44.0f : 1.0f;
+            p[i].x = r - (float)i; p[i].y = gy1 - h;
+            if (f > mean * 2.5f && f > 12.0f) rgba(p[i].c, 1.0f, 0.42f, 0.38f, a); else if (f > mean * 1.5f && f > 8.0f) rgba(p[i].c, 1.0f, 0.80f, 0.35f, a); else rgba(p[i].c, 0.45f, 0.80f, 1.0f, a);
         }
-        rgba(c, 1, 1, 1, 0.35f);
-        if (s_hf_top > 16.7f) { const float y = gy1 - gh * 16.667f / s_hf_top; rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); if (s_hf_top < 60.0f) hud_text(l + 2.0f, y - 12.5f, 11.0f, gr, 0, "60 FPS"); }
-        hud_text(r - 2.0f, gy0, 11.0f, gr, 1, "%.0f ms", s_hf_top);
+        if (m > 1) line_strip(p, m, 1.1f);
+        hud_text(r - 2.0f, gy0 + 0.5f, 11.0f, gr, 1, "%.0f ms", s_hf_top);
     }
     const float gpu = g_hud_gpu_ms;
     if (gpu > 0) hud_text(l, y0 + 115.0f, 15.0f, wt, 0, "GPU %.1f ms", gpu); else hud_text(l, y0 + 115.0f, 15.0f, gr, 0, "GPU -");

@@ -140,10 +140,16 @@ int   rsx_dlss_objmv_inverse(const float* m, double* o);
 struct ID3D12Resource* rsx_dlss_objmv_depth(struct ID3D12GraphicsCommandList* cl);
 void  rsx_dlss_objmv_set(struct ID3D12Resource* mv);
 
-/* End of a presented frame on the render thread: back buffer in RENDER_TARGET state (restored on return);
- * zeta = the scene depth surface (R24G8_TYPELESS) in zeta_state (restored on return), or NULL. */
-void  rsx_dlss_frame_end(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* backbuffer,
-                         uint32_t w, uint32_t h, struct ID3D12Resource* zeta, uint32_t zeta_state);
+/* End of a presented frame on the render thread: back buffer in RENDER_TARGET state (restored on return), rtv = its view.
+ * fin: the finished display buffer (render size, PIXEL_SHADER_RESOURCE), read where it is when rsx_dlss_direct() says so; NULL = the
+ * frame is on the back buffer already (or was taken by rsx_dlss_capture_finished). Returns 0 when nothing was written: with fin, the
+ * caller then copies the display buffer. */
+int   rsx_dlss_frame_end(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* backbuffer,
+                         uint32_t w, uint32_t h, struct ID3D12Resource* fin, size_t rtv);
+int   rsx_dlss_direct(void);
+/* A full-screen overlay without depth writes is drawn a second time into the scene DLSS works on, instead of being carried over from
+ * two copies of the picture (rsx_dlss_capture_overlay). Returns 0 when there is no such scene; the caller restores its target. */
+int   rsx_dlss_overlay_target(struct ID3D12GraphicsCommandList* cl, size_t* rtv);
 
 #ifdef __cplusplus
 }

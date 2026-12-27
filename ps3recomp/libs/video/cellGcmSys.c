@@ -2967,8 +2967,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
 
         if ((w & 0xFFFFFF00u) == GCM_FLIP_NOTE) {   /* v62: flip position marker (no-op for the RSX) */
             u32 id = w & 7u;
+            { extern void rsx_reflex_fifo_flip(unsigned lo); rsx_reflex_fifo_flip((w >> 3) & 31u); }
             if (s_display_buffer_set[id]) g_gcm_fifo_flip_off = s_display_buffers[id].offset;
             if (s_cp_on > 0) cp_flip(1);   /* stage 1 step 3 */
+            { extern void rsx_flip_note(void); rsx_flip_note(); }   /* FLIP_NOW: show the frame now */
             { static int once = 0; if (!once) { once = 1;
                 fprintf(stderr, "[GCM] v62 ordered flips: first FIFO flip marker reached (buffer %u)%c", id, 10); } }
             s_fifo_getoff += 4;
@@ -3980,7 +3982,7 @@ static void gcm_flip_note_into_fifo(u32 bufferId)
                     ctx, cur, end, cur ? gcm_ea2io(cur) : 0u, 10); }
         return;
     }
-    vm_write32(cur, GCM_FLIP_NOTE | (bufferId & 7u));
+    { extern unsigned rsx_reflex_sim_end(void); vm_write32(cur, GCM_FLIP_NOTE | (rsx_reflex_sim_end() << 3) | (bufferId & 7u)); }   /* + the frame's number, rsx_reflex.h */
     vm_write32(ctx + 8, cur + 4);
 }
 static s32 gcm_flip_request(u32 bufferId, int in_fifo)

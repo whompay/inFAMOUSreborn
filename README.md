@@ -22,11 +22,16 @@ its data files are not included here; the patches quote parts of its translated 
   longer sent to the graphics card from scratch every frame, and more work runs in parallel.
 - **Less CPU work.** Unlimited, that mostly turns into a higher frame rate. With a frame rate limit it means a less
   busy CPU. [How it runs with fewer cores](#fewer-cpu-cores-simulated) is below.
+- **Less work for the graphics card at high resolutions.** At 4K the test PC (RTX 4060 Ti) runs 15 to 20% faster with DLSS or
+  DLAA than test version 4.
+- **Low Latency** setting (Settings, Video): the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on
+  cards that have it. Pictures are also shown as soon as they are finished, no longer up to one frame late.
+- **Even frame pacing** with a frame rate limit, and a frame time graph drawn as a line (F1).
 - **Fewer stutters** while the city loads in, and shaders are prepared before the game starts.
 - **Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
   crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall at high frame rates,
-  shadows of whole buildings flickering at long draw distances, and the picture standing still for seconds in very busy
-  views at a high detail distance.
+  shadows of whole buildings flickering at long draw distances, the picture standing still for seconds in very busy
+  views at a high detail distance, and Continue loading an older autosave when a newer save was there.
 - **Better picture with DLSS / DLAA:** cars, people and the train are less blurry in the distance, pedestrians are no longer
   transparent at a distance, and trash on the water at the coast no longer flashes black.
 - **The US disc works too**, not only the European one.

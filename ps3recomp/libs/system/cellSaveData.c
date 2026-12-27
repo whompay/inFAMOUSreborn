@@ -511,6 +511,48 @@ static u32 enumerate_save_dirs(const char* prefix, CellSaveDataDirList* dirList,
     return count;
 }
 
+/* The list the way the PS3 hands it over: in the order setList asks for (guest struct: sortType, sortOrder, dirNamePrefix).
+ * inFamous's Continue takes the FIRST entry and relies on the newest save being there; in folder-name order that was always
+ * the autosave in slot 0, also when a manual save was newer. The time is that of PARAM.SFO, which every save rewrites
+ * (Windows does not touch a folder's own time when a file inside is overwritten). */
+static void read_param_sfo(const char* save_path, CellSaveDataSystemFileParam* param);
+typedef struct { CellSaveDataDirList d; s64 mtime; char sub[CELL_SAVEDATA_SYSP_SUBTITLE_SIZE]; } SaveSort;
+static u32 s_ss_type, s_ss_order;
+static int save_sort_cmp(const void* pa, const void* pb)
+{
+    const SaveSort* a = (const SaveSort*)pa; const SaveSort* b = (const SaveSort*)pb;
+    int c = s_ss_type == CELL_SAVEDATA_SORTTYPE_SUBTITLE ? strcmp(a->sub, b->sub) : (a->mtime > b->mtime) - (a->mtime < b->mtime);
+    if (s_ss_order == CELL_SAVEDATA_SORTORDER_DESCENT) c = -c;
+    return c ? c : strcmp(a->d.dirName, b->d.dirName);
+}
+static u32 list_save_dirs(u32 setList_ea, CellSaveDataDirList* dirList, u32 max)
+{
+    const u32 prefix = vm_read32(setList_ea + 8);
+    const char* pre = prefix ? (const char*)vm_base + prefix : "";
+    CellSaveDataDirList* all = (CellSaveDataDirList*)calloc(CELL_SAVEDATA_DIRLIST_MAX, sizeof *all);
+    SaveSort* so = (SaveSort*)calloc(CELL_SAVEDATA_DIRLIST_MAX, sizeof *so);
+    if (!all || !so) { free(all); free(so); return enumerate_save_dirs(pre, dirList, max); }
+    const u32 count = enumerate_save_dirs(pre, all, CELL_SAVEDATA_DIRLIST_MAX);
+    const u32 n = count < CELL_SAVEDATA_DIRLIST_MAX ? count : CELL_SAVEDATA_DIRLIST_MAX;
+    s_ss_type = vm_read32(setList_ea); s_ss_order = vm_read32(setList_ea + 4);
+    for (u32 i = 0; i < n; i++) {
+        char p[1024]; HOST_STAT_T st; CellSaveDataSystemFileParam sp;
+        so[i].d = all[i];
+        snprintf(p, sizeof p, "%s/%s/PARAM.SFO", s_save_root, all[i].dirName);
+        if (HOST_STAT(p, &st) == 0) so[i].mtime = (s64)st.st_mtime;
+        if (s_ss_type == CELL_SAVEDATA_SORTTYPE_SUBTITLE) {
+            snprintf(p, sizeof p, "%s/%s", s_save_root, all[i].dirName);
+            memset(&sp, 0, sizeof sp); read_param_sfo(p, &sp);
+            memcpy(so[i].sub, sp.subTitle, sizeof so[i].sub - 1);
+        }
+    }
+    qsort(so, n, sizeof *so, save_sort_cmp);
+    for (u32 i = 0; i < n && i < max && dirList; i++) dirList[i] = so[i].d;
+    printf("[cellSaveData] list: %u saves, sort type %u order %u, first '%s'\n", count, s_ss_type, s_ss_order, n ? so[0].d.dirName : "");
+    free(all); free(so);
+    return count;
+}
+
 /* System metadata belongs to the service, not the guest file list. */
 static int savedata_system_file(const char* name)
 {
@@ -1018,10 +1060,7 @@ s32 cellSaveDataListSave2(u32 version, CellSaveDataSetList* setList,
     if (dir_max == 0) dir_max = CELL_SAVEDATA_DIRLIST_MAX;
     CellSaveDataDirList* dirList = (CellSaveDataDirList*)calloc(dir_max, sizeof(CellSaveDataDirList));
 
-    u32 dirCount = enumerate_save_dirs(
-        savedata_host_str((const char*)(uintptr_t)vm_read32((u32)(uintptr_t)setList + 8)) ?
-            savedata_host_str((const char*)(uintptr_t)vm_read32((u32)(uintptr_t)setList + 8)) : "",
-        dirList, dir_max);
+    u32 dirCount = list_save_dirs((u32)(uintptr_t)setList, dirList, dir_max);
 
     /* Call list callback */
     CellSaveDataCBResult cbResult;
@@ -1084,10 +1123,7 @@ s32 cellSaveDataListLoad2(u32 version, CellSaveDataSetList* setList,
     if (dir_max == 0) dir_max = CELL_SAVEDATA_DIRLIST_MAX;
     CellSaveDataDirList* dirList = (CellSaveDataDirList*)calloc(dir_max, sizeof(CellSaveDataDirList));
 
-    u32 dirCount = enumerate_save_dirs(
-        savedata_host_str((const char*)(uintptr_t)vm_read32((u32)(uintptr_t)setList + 8)) ?
-            savedata_host_str((const char*)(uintptr_t)vm_read32((u32)(uintptr_t)setList + 8)) : "",
-        dirList, dir_max);
+    u32 dirCount = list_save_dirs((u32)(uintptr_t)setList, dirList, dir_max);
 
     CellSaveDataCBResult cbResult;
     memset(&cbResult, 0, sizeof(cbResult));
@@ -1159,7 +1195,7 @@ static s32 savedata_fixed(int is_save, CellSaveDataSetList* setList,
     CellSaveDataDirList* dirs = dir_max ? calloc(dir_max, sizeof(*dirs)) : NULL;
     if (dir_max && !dirs) return CELL_SAVEDATA_ERROR_INTERNAL;
     u32 prefix = vm_read32((u32)(uintptr_t)setList + 8);
-    u32 count = enumerate_save_dirs(prefix ? (char*)vm_base + prefix : "", dirs, dir_max);
+    u32 count = list_save_dirs((u32)(uintptr_t)setList, dirs, dir_max);
     u32 listed = count < dir_max ? count : dir_max;
     scratch_reset();
     u32 cb = scratch_alloc(SAVEDATA_CBRESULT_SIZE);

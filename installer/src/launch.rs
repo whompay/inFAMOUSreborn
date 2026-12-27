@@ -229,6 +229,15 @@ const DISPLAY: &[Row] = &[
         ],
         fallback: 0,
     },
+    Row {
+        key: "LOW_LATENCY",
+        label: "Low Latency",
+        hint: "Starts each frame as late as possible, so the picture follows the controller sooner. \
+               The Reflex choices need an NVIDIA card; on others they work like On.",
+        vals: &["0", "1", "2", "3"],
+        names: &["Off", "On", "On + NVIDIA Reflex", "On + Reflex Boost"],
+        fallback: 0,
+    },
 ];
 
 const UPSCALER_BOTH: Row = Row {
@@ -604,6 +613,7 @@ const INI_ORDER: &[&str] = &[
     "PRESENT_VSYNC",
     "BACK_BUFFERS",
     "UI_FPS_CAP",
+    "LOW_LATENCY",
     "KBM_GLYPHS",
     "PAD_ICONS",
     "PAD_CROSS",

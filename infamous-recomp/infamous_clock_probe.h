@@ -208,10 +208,13 @@ static void begin()
 }
 static void end() { if (on > 0) last_end = Clock::now(); }
 }
+extern "C" void rsx_reflex_sleep(void); extern "C" void rsx_reflex_sim_start(void);   // rsx_reflex.h
 static void cap_pace()
 {
     lodadapt::begin();
+    rsx_reflex_sleep();
     cap_pace_inner();
+    rsx_reflex_sim_start();
     lodadapt::end();
 }
 static void observe_all(uint32_t addr, uint32_t value, uint32_t lr)
