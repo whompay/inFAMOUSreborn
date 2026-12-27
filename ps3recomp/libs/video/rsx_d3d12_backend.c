@@ -14575,7 +14575,7 @@ static void render_frame(void)
     int async = rf_async_on();
     PrepJob* const pj = prep_kick();   /* RF_SPLIT: the workers start on this batch while we wait for the render thread */
     tww_kick();          /* local TEX_WW_ASYNC: this frame's write-watch poll, while we wait for the render thread */
-    { const double w0 = pace_ms(); rf_wait_idle(); if (s_present_this_frame) rx_wait(0, pace_ms() - w0); }     /* one frame in flight */
+    { const double w0 = pace_ms(); rf_wait_idle(); rx_wait(0, pace_ms() - w0); rx_batch(s_present_this_frame); }     /* one frame in flight */
     if (async) {
         if (s_d3d.tex_bound) async = 0;   /* legacy font atlas path reads live state */
         else if (s_recmap_on) { if (s_batch_nonvp) async = 0; }

@@ -45,23 +45,36 @@ static void rx_mark(int type, u32 frame)
 /* ---- the same idea for the waiting inside this program ----
  * The main thread runs ahead: its frame then waits for the render thread, for the GPU, for VSync -- with input that gets old. Every
  * presented frame notes how long it waited (rx_wait). The main thread starts a new frame where the last known one started, plus the
- * frames in between, plus that waiting less a reserve: the waiting goes, the limiting part keeps its work. Nothing waits = no sleep. */
+ * frames in between, plus that waiting less a reserve: the waiting goes, the limiting part keeps its work. Nothing waits = no sleep.
+ * Only waiting for the frame before counts. A busy frame is drawn in several batches, and the later ones wait for the earlier ones of
+ * the same frame: a later start does not shorten that, it would only make every frame longer than the last. RX_LOG=1: a line per second. */
 #define RX_RESERVE_MS 1.0
 #define RX_PN 25u
 #define RX_WN 8u
 static double s_rx_t0[64]; static double s_rx_waits = 0, s_rx_w3[3]; static volatile double s_rx_slept, s_rx_drv; static volatile u32 s_rx_nin; static volatile LONG s_rx_seq = 0;
 static struct { u32 frame; double wait, period; } s_rx_done;
-static void rx_wait(int what, double ms) { s_rx_waits += ms; s_rx_w3[what] += ms; }   /* walker while the render thread is idle, or the render thread */
+static int s_rx_first = 1, s_rx_rfirst = 1; static double s_rx_own = 0; static u32 s_rx_nb = 0;   /* the batch being handed over / drawn is the first of its frame */
+static void rx_wait(int what, double ms)   /* walker while the render thread is idle, or the render thread */
+{
+    s_rx_w3[what] += ms;
+    if (what == 0 ? s_rx_first : what == 1 ? s_rx_rfirst : 1) s_rx_waits += ms; else s_rx_own += ms;
+}
+static void rx_batch(int presented) { s_rx_rfirst = s_rx_first; s_rx_first = presented; s_rx_nb++; }   /* walker, render thread idle: this batch goes over */
 static void rx_done(double t)   /* render thread: presented */
 {
     static double last = 0, pd[RX_PN], wd[RX_WN]; static u32 lf = 0, i = 0; const u32 f = s_rx_batch;
     if (f == lf) return;
-    pd[i % RX_PN] = t - last; wd[i % RX_WN] = s_rx_waits; i++;
+    const u32 df = f - lf;   /* the game can count several frames for one picture (loading, story pictures): the step is that of one frame */
+    pd[i % RX_PN] = (t - last) / (df > 0 && df < 9 ? df : 1); wd[i % RX_WN] = s_rx_waits; i++;
     last = t; lf = f; if (i < RX_PN) { s_rx_waits = 0; return; }
     /* the usual step between two pictures (the middle one of the last RX_PN), and the shortest waiting of the last RX_WN frames: with the
      * last frame's or an average the whole chain could settle at a slower beat, some frames waiting, others late */
     double so[RX_PN], w = wd[0]; for (u32 a = 0; a < RX_PN; a++) { u32 b = a; for (; b && so[b - 1] > pd[a]; b--) so[b] = so[b - 1]; so[b] = pd[a]; }
     for (u32 a = 1; a < RX_WN; a++) if (wd[a] < w) w = wd[a];
+    { static int on = -1; if (on < 0) { const char* e = getenv("RX_LOG"); on = e && *e == '1'; }
+      if (on) { static double t0, lw, sl; static u32 n, f0; lw += w; n++; if (!t0) t0 = t;
+        if (t - t0 > 1000.0) { fprintf(stderr, "[RXLOG] %.1f fps, usual step %.2f ms, waits for the frame before %.2f, inside the frame %.2f, slept %.2f ms, %.2f batches, %.2f frames per picture%c",
+            n * 1000.0 / (t - t0), so[RX_PN / 2], lw / n, s_rx_own / n, (s_rx_slept - sl) / n, (double)s_rx_nb / n, (double)(f - f0) / n, 10); f0 = f; t0 = t; lw = 0; n = 0; s_rx_own = 0; s_rx_nb = 0; sl = s_rx_slept; } } }
     InterlockedIncrement(&s_rx_seq); s_rx_done.frame = f; s_rx_done.wait = w; s_rx_done.period = so[RX_PN / 2]; InterlockedIncrement(&s_rx_seq); s_rx_waits = 0;
 }
 static void rx_jit(void)   /* main thread */
@@ -69,7 +82,11 @@ static void rx_jit(void)   /* main thread */
     u32 k; double w, per; LONG a; int tries = 0;
     do { a = s_rx_seq; k = s_rx_done.frame; w = s_rx_done.wait; per = s_rx_done.period; } while (((a & 1) || a != s_rx_seq) && ++tries < 100);
     const u32 n = s_rx_frame + 1u - k; if (!k || !per || !n || n > 8u) return;
-    double to = s_rx_t0[k & 63u] + n * per + w - RX_RESERVE_MS, t = pace_ms(); const double t1 = t; s_rx_nin = s_rx_nin + n;
+    /* Two frames are under way, so counting from frame k alone times the even and the odd frames apart from each other: their steps drift into
+     * long, short, long, and the usual step then takes the long ones and grows without anything waiting (seen: 150 ms). So never later than one
+     * step after the frame right before this one. Nothing waited at all: the delay is too long, back faster when frames are long */
+    const double back = w < 0.2 && per * 0.1 > RX_RESERVE_MS ? per * 0.1 : RX_RESERVE_MS, a1 = s_rx_t0[k & 63u] + n * per, a2 = s_rx_t0[s_rx_frame & 63u] + per;
+    double to = (a1 < a2 ? a1 : a2) + w - back, t = pace_ms(); const double t1 = t; s_rx_nin = s_rx_nin + n;
     if (to > t + per * 1.5) to = t + per * 1.5;
     while (to - t > 0.0) { if (to - t > 1.6) Sleep(1); else if (to - t > 0.1) SwitchToThread(); else YieldProcessor(); t = pace_ms(); }
     s_rx_slept = s_rx_slept + (t - t1);
