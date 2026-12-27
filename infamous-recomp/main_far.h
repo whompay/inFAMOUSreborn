@@ -10,6 +10,9 @@ struct FarE { uint32_t key, shape, now, next, ran, sized; float reach; bool wait
 FarE s_far[1u << 13]; uint32_t s_fnow; float s_flen; V s_fcam[4]; uint32_t s_fcole;
 struct { uint64_t frames, leads, hid, pose[2], late; } s_fst;   /* [1] = left out */
 inline uint32_t far_lead(uint32_t o) { for (int i = 0; i < 8; i++) { const uint32_t p = rd32(o + 0x1C); if (!p) break; o = p; } return o; }
+/* The minimap (and whatever else of the HUD has a pose) is an object too, but its place is one on the screen, +-640 by +-360: held against the camera it was in or out of view by
+ * chance, and the map turned 30 times a second. In the city that is a spot of 30 x 20 m round the origin; what stands there just gets every pose. */
+inline bool far_hud(uint32_t o) { return fabsf(rdf(o + 0xE0)) < 1500.f && fabsf(rdf(o + 0xE4)) < 1000.f; }
 /* wide, high: half the picture's width and height at 1 m; room: how far outside its edge still counts as in view */
 inline bool far_seen(uint32_t o, float wide, float high, float room, float close)
 {
@@ -40,7 +43,7 @@ bool far_ask(uint32_t lead)   /* true = not in this frame; the same answer for a
     if (!e) return false; if (e->key == lead && e->now == now) return e->wait;
     const uint32_t shape = rd32(lead + 0x14); const bool fresh = e->key != lead || e->shape != shape || now - e->ran > 200 || now - e->now > 100;   /* new, changed, or not seen for a while */
     if (fresh) { e->key = lead; e->shape = shape; e->next = now + h % kFarStep; e->sized = now - 9999; }
-    e->now = now; e->hid = lead != s_fcole && !far_seen(lead, 0.9f, 0.52f, 650.f, 1500.f);
+    e->now = now; e->hid = lead != s_fcole && !far_hud(lead) && !far_seen(lead, 0.9f, 0.52f, 650.f, 1500.f);
     if (e->hid) { if (now - e->sized > 360) { e->reach = far_reach(lead); e->sized = now; } if (e->reach > 150.f) e->hid = !far_seen(lead, 0.9f, 0.52f, 500.f + 1.3f * e->reach, 1500.f + e->reach); }   /* a quarter of a second */
     s_fst.leads++; s_fst.hid += e->hid;
     e->wait = !fresh && e->hid && s_flen > 0 && (int32_t)(now + (uint32_t)(int32_t)(s_flen * 720.f) - e->next) < 0;
