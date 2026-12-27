@@ -12,7 +12,7 @@ FILES = {P + 'car_v233.h': ALL, P + 'infamous_clock_probe.h': ALL, P + 'main_ani
          P + 'main_char2.h': {'not': {0x397000, 0x3FC00, 0x1C000}}, P + 'main_draw.h': {0x78BFC0}, P + 'main_fx.h': {0x361A30, 0x362680, 0x78BFC0},
          P + 'anim_par.cpp': {0x78BFC0, 0x28554, 0x3FF4E8, 0x3FFC10, 0x3FED18, 0x4FCC00, 0x4FCC08, 0x4BBFA8},
          P + 'stubs.cpp': {0x78BFC0, 0x77C170, 0x28554}, P + 'main_native_dev.h': ALL,
-         P + 'trainer.cpp': {'min': 0x27000, 'not': {0xA00000}},
+         P + 'trainer.cpp': {'min': 0x27000, 'not': {0xA00000}}, P + 'main.cpp': set(),
          L + 'input/cellPad.c': {0x78BFC0, 0x153968, 0x15390C}, L + 'spurs/cellSpurs.c': {0x78BFC0, 0x2CF004, 0xB2168, 0x116568, 0x192F4C},
          L + 'video/rsx_gfxset.h': ALL, L + 'video/rsx_d3d12_backend.c': {0x78AD80}, L + 'video/rsx_live_draw.c': {0x76C080},
          R + 'ppu/ppu_loader.cpp': {0x274630, 0xDBD84}, R + 'spu/spu_channels.c': {0x78BFC0}, R + 'syscalls/sys_timer.c': {0x116824}, R + 'syscalls/sys_ppu_thread.c': {0x1066A8, 0x108348, 0x76C080}}

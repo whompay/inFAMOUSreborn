@@ -414,10 +414,10 @@ extern "C" void ps3_load_prx_modules(void)
 uint32_t infamous_movie_pool(uint32_t player)
 {
     uint32_t pool = vm_read32(player + 0x4C);
-    static int n = 0;
-    if (n++ < 8)
+    static int n_ok = 0, n_miss = 0;
+    if (pool ? (n_ok++ < 8) : (n_miss++ < 64))
         std::fprintf(stderr, "[infamous] movie texture pool player=0x%08X pool=0x%08X%s\n",
-                     player, pool, pool ? "" : " (not ready, retrying)");
+                     player, pool, pool ? "" : " (no pool: this movie is given up)");
     return pool;
 }
 

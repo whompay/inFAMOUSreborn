@@ -34,6 +34,7 @@
 #include <sys/mman.h>
 #endif
 #include "ppu_recomp.h"
+#include "ps3emu/region_addr.h"
 #include "ps3emu/ps3_ftrace.h"   /* write a session trace on quit */
 
 /* The Win32 names -- Sleep, GetTickCount64, CreateThread, InterlockedIncrement,
@@ -978,7 +979,9 @@ int main(int argc, char** argv)
     /* SP Movie Player pool handshake (func_0018621C) waits on its lwcond once,
      * without a predicate loop -> those two waits must really block until the
      * main thread signals. */
-    set_default_env("PS3_LWCOND_STRICT_LR", "18631C,18638C");
+    char movie_waits[32];   /* numbers, not text: the tools for the USA versions translate only numbers */
+    snprintf(movie_waits, sizeof movie_waits, "%X,%X", (unsigned)PGM(0x0018631Cu), (unsigned)PGM(0x0018638Cu));
+    set_default_env("PS3_LWCOND_STRICT_LR", movie_waits);
     /* Run the interpreted Bink worker as a persistent SPU thread (boot once,
      * resume at its receive-event wait) instead of re-booting it per frame.
      * RD_SPU_PERSIST=0 reverts. */
