@@ -6252,9 +6252,13 @@ static int rf_early_on(void)
     }
     return v;
 }
-static int tex_ring_alloc(u64 need, u64* out_off)
+/* local: made before the first frame chooses its half (render_frame_exec). It used to be made by the first texture, so that frame
+ * did not know the halves and filled the ring from 0; when the next one had the first half, it wrote its textures over the ones
+ * the graphics card was still copying (RF_EARLY: before the GPU wait). They kept the wrong picture for good: green stripes on
+ * posters and rubble, on some starts only. */
+static void tex_ring_start(void)
 {
-    if (s_tring_state < 0) {
+    if (s_tring_state < 0 && s_d3d.device) {
         const char* e = getenv("TEX_RING_MB"); long mb = e ? atol(e) : 192;
         s_tring_state = 0;
         if (mb > 0 && s_d3d.device) {
@@ -6273,9 +6277,16 @@ static int tex_ring_alloc(u64 need, u64* out_off)
         }
         fprintf(stderr, "[TEX] staging ring %s (%ld MB)%c", s_tring_state ? "ON" : "off", mb, 10);
     }
+}
+static u32 s_tex_frame;   /* defined with the texture pool below */
+static int tex_ring_alloc(u64 need, u64* out_off)
+{
+    tex_ring_start();
     if (s_tring_state != 1) return 0;
     u64 o = (s_tring_off + 511u) & ~(u64)511u;   /* D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT */
     if (o + need > s_tring_size || o + need > s_tring_hi) return 0;      /* full this frame: caller falls back */
+    { static u32 n = 0, fr = ~0u; if (n < 4 && fr != s_tex_frame) { n++; fr = s_tex_frame;   /* two frames in a row must not have the same half */
+        fprintf(stderr, "[TEX] frame %u: textures from %llu MB of the staging ring on%c", s_tex_frame, (unsigned long long)(o >> 20), 10); } }
     s_tring_off = o + need; *out_off = o;
     return 1;
 }
@@ -12012,6 +12023,7 @@ static void render_frame_exec(void)
           static u32 n = 0; if (n++ < 4) fprintf(stderr, "[RF_EARLY] same back buffer as the previous exec (frame split / no Present): GPU wait first%c", 10);
       }
       s_prev_fi = fi; }
+    tex_ring_start();   /* local: the halves need its size */
     { static u32 half = 0;
       if (rf_early_on()) half ^= 1u;
       s_dsrv_base = DRAW_SRV_BASE + half * (u32)(MAX_WIN * RSX_D3D_TEX_UNITS); s_win_n = 0;
