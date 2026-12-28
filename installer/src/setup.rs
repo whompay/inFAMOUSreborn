@@ -230,6 +230,23 @@ fn any_vs() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Arguments for PowerShell's `Start-Process -ArgumentList`. It joins them with spaces and quotes
+/// nothing itself, so an argument with a space needs its own double quotes: without them the Visual
+/// Studio installer got `--installPath C:\Program` and stopped with exit code 1.
+fn ps_argument_list(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            let a = a.replace('\'', "''");
+            if a.contains(' ') {
+                format!("'\"{a}\"'")
+            } else {
+                format!("'{a}'")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> {
     let mut adds = Vec::new();
     for c in VS_COMPONENTS {
@@ -252,15 +269,10 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
         ];
         args.extend(adds);
         args.extend(["--includeRecommended", "--passive", "--norestart"].map(String::from));
-        let list = args
-            .iter()
-            .map(|a| format!("'{}'", a.replace('\'', "''")))
-            .collect::<Vec<_>>()
-            .join(",");
         let ps = format!(
             "$p = Start-Process -FilePath '{}' -ArgumentList {} -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
             util::path_str(&setup).replace('\'', "''"),
-            list
+            ps_argument_list(&args)
         );
         run_logged(
             Command::new("powershell").args([
@@ -297,7 +309,9 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
     refresh_path();
     match (r, check_build_tools()) {
         (_, Check::Ok(_)) => Ok(()),
-        (Err(e), _) => Err(format!("the Visual Studio installer did not finish ({e})")),
+        (Err(e), _) => Err(format!(
+            "the Visual Studio installer did not finish ({e}). You can also add the parts yourself: open \"Visual Studio Installer\" from the Start menu, choose Modify, tick \"Desktop development with C++\" and, on the right, \"C++ Clang tools for Windows\", then run this step again."
+        )),
         (Ok(()), Check::Missing(m)) => Err(m),
         (Ok(()), c) => Err(format!("{c:?}")),
     }
@@ -1330,6 +1344,15 @@ mod tests {
         std::fs::create_dir_all(root.join(".git")).unwrap();
         assert!(location_problem(&root, Some(&repo)).is_some());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn installer_arguments_keep_their_spaces() {
+        let args = ["modify", "--installPath", r"C:\Program Files (x86)\It's VS"].map(String::from);
+        assert_eq!(
+            ps_argument_list(&args),
+            r#"'modify','--installPath','"C:\Program Files (x86)\It''s VS"'"#
+        );
     }
 
     #[test]
