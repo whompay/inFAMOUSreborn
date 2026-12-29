@@ -16,51 +16,40 @@ its data files are not included here; the patches quote parts of its translated 
 
 ## What this version changes
 
-- **Much higher frame rates.** On the test PC (8-core CPU, mid-range RTX card, 1080p) the busy plaza at the
-  start went from 38.5 fps in the original to about 140 fps, measured the same way in both. Other PCs will see other numbers.
-  The heaviest parts of the game's code are rewritten by hand, unmoving scenery and its shadows are no
-  longer sent to the graphics card from scratch every frame, and more work runs in parallel.
-- **Less CPU work.** Unlimited, that mostly turns into a higher frame rate. With a frame rate limit it means a less
-  busy CPU. [How it runs with fewer cores](#fewer-cpu-cores-simulated) is below.
-- **Less work for the graphics card at high resolutions.** At 4K the test PC (RTX 4060 Ti) reaches about 130 fps with DLSS
-  Quality and about 100 fps with DLAA at the same plaza.
-- **Low Latency** setting (Settings, Video): the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on
-  cards that have it. Pictures are also shown as soon as they are finished, no longer up to one frame late.
-- **Even frame pacing** with a frame rate limit, also while the camera turns, and a frame time graph drawn as a line on a
-  fixed scale (F1 twice).
-- **Fewer stutters** while the city loads in and on fast rides along the train tracks. Shaders are prepared before the game
-  starts, now also those of areas and enemies you have not met yet.
-- **More of the city in full detail** (Detailed City Blocks, under Settings, Graphics). The original keeps the 8 nearest blocks
-  in full detail and shows blurry stand-ins behind them; up to 16 are possible now. It costs frame rate, most of all from
-  high up.
-- **Skip Covered Scenery**: scenery that stands fully behind buildings is not drawn, which raises the frame rate when the CPU
-  is the limit. How much depends on the view and your settings. On by default. It still needs more testing, so switch it
-  off if you have problems (Settings, Graphics).
-- **Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
-  crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall at high frame rates,
-  shadows of whole buildings flickering at long draw distances, the picture standing still for seconds in very busy
-  views at a high detail distance, a large drop when the camera spins quickly there, and Continue loading an older
-  autosave when a newer save was there, green or wrong textures on some starts, a crash while saving destroying the
-  save, and a controller being ignored when Windows lists another one first.
-- **Better picture with DLSS / DLAA:** cars, people and the train are less blurry in the distance, pedestrians are no longer
-  transparent at a distance, and trash on the water at the coast no longer flashes black.
-- **The US disc works too**, not only the European one.
-- **Button icons for your controller** in high resolution: DualShock 3 and 4, DualSense, Xbox 360, One and Series, and Switch
-  Pro. The game picks the set by itself, or you choose one under **Settings**, **Controls**. Button mods are
-  prioritized. They are not official icons: we drew them ourselves and tried to
-  stay close to the style of the original game.
-- **Picture mods** made for the PS3 game, such as Xbox buttons or other clothes for Cole, with a switch for each
-  ([see below](#picture-mods-optional)).
-- **Saving and loading inside the game's own menu** instead of a Windows box: choose a save to write over or make a new one,
-  load or delete one, with the autosave on top. Stay on a save for a second to see its details, such as dead drops, blast
-  shards and stunts. Starting a New Game from the pause menu still shows a box over the game to confirm the save.
-- **Mods and saves in the launcher:** add mods and switch them before you play, back up saves and go back to an earlier one.
-- **Options:** shadow quality and distance, distance blur, detail distances, buffering, graphics memory (as needed or
-  reserved), frame rate limits up to 240, controller dead zones and camera acceleration, skip intro, FSR 1.0 (built in).
-- **DLSS / DLAA and newer FSR from the launcher:** pick the option, accept the license of NVIDIA or AMD, and the launcher
-  downloads the files from them and builds the game again ([see below](#dlss-and-fsr-optional)). The original supports DLSS
-  and FSR too, but the files have to be added by hand; this version also makes DLSS work better in areas without power.
-- **Graphics settings apply while you play.** The menu moves to the side, so you can see the change right away.
+**Speed**
+- **Much higher frame rates.** On the test PC (8-core CPU, RTX 4060 Ti, 1080p) the busy plaza at the start went from 38.5 fps
+  in the original to about 140 fps, measured the same way in both. Other PCs will see other numbers.
+- **Less CPU work.** With a frame rate limit that means a less busy CPU. [How it runs with fewer
+  cores](#fewer-cpu-cores-simulated) is below.
+- **4K:** about 130 fps with DLSS Quality and about 100 fps with DLAA at the same plaza.
+- **Fewer stutters** while the city loads and on fast rides along the train tracks. Shaders are prepared before you need them.
+- **Even frame pacing** with a frame rate limit, up to 240 fps.
+
+**New settings**
+- **Detailed City Blocks:** the original keeps the 8 nearest blocks in full detail and shows blurry stand-ins behind them. Up to
+  16 are possible now. It costs frame rate, most of all from high up.
+- **Skip Covered Scenery** (on by default): scenery that stands fully behind buildings is not drawn, which raises the frame rate
+  when the CPU is the limit. It still needs more testing, so switch it off if you have problems.
+- **Low Latency:** the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on cards that have it.
+- **DLSS / DLAA and newer FSR** can be added from the launcher ([see below](#dlss-and-fsr-optional)), and moving things look
+  better with DLSS / DLAA than in the original. FSR 1.0 is built in.
+- Shadow quality and distance, distance blur, detail distances, buffering, graphics memory, controller dead zones and camera
+  acceleration, skip intro. Graphics settings apply while you play, so you can see the change right away.
+
+**Also new**
+- **Saving and loading inside the game's own menu** instead of a Windows box. Stay on a save for a second to see its details.
+  Starting a New Game from the pause menu still shows a box over the game to confirm the save.
+- **Button icons for your controller:** DualShock 3 and 4, DualSense, Xbox 360, One and Series, and Switch Pro. The game picks
+  the set by itself, or you choose one under **Settings**, **Controls**. Button mods are prioritized. They are not official
+  icons: we drew them ourselves and tried to stay close to the style of the original game.
+- **Picture mods** made for the PS3 game, with a switch for each ([see below](#picture-mods-optional)).
+- **One launcher** that also installs the game, with pages for settings, mods, saves with backups, and updates.
+- **The US disc** works too, not only the European one.
+
+**Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and crackling in the
+sound, Cole being thrown high into the air from the edge of a pillar or wall, flickering building shadows and the picture standing
+still at long draw distances, Continue loading an older autosave, a crash while saving destroying the save, wrong textures on some
+starts, and a controller being ignored when Windows lists another one first.
 
 **This is a test version, and the whole game has not been tested yet.** So far the story up to the
 second island and all of the side missions on the first island have been completed on an Evil playthrough. Later missions
@@ -76,8 +65,8 @@ open. Neither cause has been found or reproduced.
    Windows may warn about an unknown publisher, because the program is not signed.
 2. Follow the pages: it checks for Python and the C++ build tools (and can install them for you), asks for your own
    copy of the game (a disc image or a game folder) and where to install.
-3. It builds the game on your PC, which took about 8 minutes on the test PC and takes longer on slower ones. If something interrupts it, start it again and
-   it continues where it stopped.
+3. It builds the game on your PC, which took about 8 minutes on the test PC and takes longer on slower ones. If
+   something interrupts it, start it again and it continues where it stopped.
 
 From then on **inFamous.exe** is the game's launcher: **Play**, **Settings**, **Mods**, **Saves** and **Updates**. An installation made with
 the original version's Setup is separate. Install this version into its own folder.
@@ -90,35 +79,27 @@ installer\bin\infamous-installer.exe install --root . --game "D:\Dumps\inFamous"
 
 ## Updating
 
-Open **Updates** in the launcher. It compares every file with this repository, downloads only what changed, regenerates
-the game code only if needed and recompiles only the affected parts. **Repair** on the same page checks the
-game code and builds what is missing or damaged again. `Update inFamous.cmd` in the install folder does the same as **Update now** without the window.
+Open **Updates** in the launcher. It downloads only what changed and builds only the affected parts again. Your saves, settings and
+mods stay. **Repair** on the same page builds what is missing or damaged again. `Update inFamous.cmd` in the install folder updates
+without the window.
 
 ## Requirements
 
-- Your own inFamous disc dump: the European release (`BCES00220`) or the US release (`BCUS98119`).
-  US support is new and has only been tested for a short time in the game, with disc versions 1.00 and 2.00. Setup checks the game's program and stops
-  with a message if yours is a different one.
+- Your own inFamous disc dump: the European release (`BCES00220`) or the US release (`BCUS98119`, disc
+  versions 1.00 and 2.00). The US release has been tested less.
 - Windows 10 or 11 (64-bit) and a GPU with Direct3D 12 support.
-- A CPU with AVX2: Intel Core since 2013 or any AMD Ryzen. Many Pentium and Celeron models do not have it.
-  On a CPU without AVX2 the installer builds a slower version by itself (it still needs SSE4.1). **That version is
-  experimental.** It has only been run on the test PC, where it reached 70 to 80% of the normal version's frame rate.
-  Nobody has tried it on a real older CPU yet, so a report either way helps.
-- This version has been tested on one PC, and an earlier build also ran on a second one (Ryzen 7 5700X, RTX 3080 Ti).
-  Both have 8-core, 16-thread CPUs.
-- [Python 3.10+](https://www.python.org/downloads/) with "Add python.exe to
-  PATH" ticked.
-- [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/), 2022 or 2026,
-  with the **Desktop development with C++** workload and the **C++ Clang
-  Compiler for Windows** component. The launcher can install them for you.
-- [RPCS3](https://rpcs3.net), only if your `PS3_GAME\USRDIR` has `EBOOT.BIN`
-  but no decrypted `EBOOT.elf`. Setup uses it to decrypt the executable.
+- A CPU with AVX2: Intel Core since 2013 or any AMD Ryzen. Many Pentium and Celeron models do not have it. Without AVX2 (SSE4.1 is
+  still needed) the installer builds a slower, **experimental** version by itself. On the test PC it reached 70 to 80% of the
+  normal frame rate. Nobody has tried it on a real older CPU yet, so a report either way helps.
 - About 12 GB of free disk space and 16 GB of RAM.
+- [Python 3.10+](https://www.python.org/downloads/) and the [Visual Studio Build
+  Tools](https://visualstudio.microsoft.com/downloads/) 2022 or 2026, with **Desktop development with C++** and **C++ Clang
+  Compiler for Windows**. The launcher can install both for you.
+- [RPCS3](https://rpcs3.net), only if your `PS3_GAME\USRDIR` has `EBOOT.BIN` but no decrypted `EBOOT.elf`.
 
 ## Fewer CPU cores (simulated)
 
-There was no older PC to test on. Instead, cores of the test PC's CPU were switched off for the game, and everything
-else stayed the same:
+There was no older PC to test on. Instead, cores of the test PC's CPU were switched off for the game:
 
 | Cores / threads left | Average | Slowest 1% |
 |---|---|---|
@@ -127,19 +108,12 @@ else stayed the same:
 | 4 / 8 | 113 fps | 83 fps |
 | 4 / 4 | 87 fps | 56 fps |
 
-Please read these as a rough guide, not as a promise:
+This is a rough guide, not a promise. The cores that were left are still those of a fast, recent CPU with an unusually large 96 MB
+cache. **A real older CPU will be slower than this.** The numbers are from one place, the plaza at the start, at 1080p without a
+frame rate limit; other places can be heavier. They are higher than the number at the top of this page because that one was measured
+from outside the game, with a tool that takes some speed itself.
 
-- The cores that were left are still those of a fast, recent CPU with an unusually large 96 MB cache. **A real older
-  CPU has slower cores and much less cache, so it will be slower than this.** How much slower has not been measured.
-- It is one place: a loop around the plaza at the start, looking at its middle, 1080p, no frame rate limit. Other places
-  can be heavier, and big explosions are.
-- Each row is one run of about 45 seconds (two for the first row), measured on December 28, 2026 with nothing else running
-  on the PC. The same test can differ by a few percent from run to run.
-- The first row is higher than the number at the top of this page. That one was measured from outside the game, the only
-  way that also works with the original, and the tool for it takes some speed itself.
-
-With 4 cores and 4 threads the frame rate was uneven, so a frame rate limit may feel better there. With all cores and
-a 60 fps limit the game kept fewer than 4 of the 16 threads busy.
+With all cores and a 60 fps limit the game kept fewer than 4 of the 16 threads busy.
 
 ## Building the installer
 
@@ -149,10 +123,7 @@ cargo build --release
 ```
 
 This makes `infamous-launch.exe` (the launcher, published as `inFamous.exe`) and `infamous-installer.exe` (the command-line
-tool behind it). `infamous-installer doctor` checks the requirements only. Finished steps are
-skipped when you run it again, so an interrupted install continues where it
-stopped. See [installer/README.md](installer/README.md) for every step and the
-maintainer commands.
+tool behind it). See [installer/README.md](installer/README.md) for every step and the maintainer commands.
 
 ## Playing
 
@@ -202,12 +173,16 @@ inFamous\
 In the game, every mod also has a row in the **Mods** tab of the settings (F12 or pause menu > Settings), where you can
 switch it on and off while playing. If two mods replace the same picture, the upper one is shown. No game file is changed.
 
-The mods were made for the digital version of the game, which stores its pictures in a different order. The game therefore
-compares each picture of a mod with its own ones to find out which one it replaces. That works well for recoloured and
-partly redrawn pictures; one that looks nothing like the original can be missed or land in the wrong place. The game's Mods tab
-shows how many were found. If one is wrong, a text file `mods\places.txt` can correct it, one line per picture: the pack,
-the place in the mod's file name and the right place in this version, for example `core.xpp 04ebb080 04f261a0`.
-`shadercache\picmods.txt` in `infamous-recomp` lists what was found.
+The game finds the picture a mod replaces by comparing the two. That works well for recoloured and partly redrawn pictures; one that
+looks nothing like the original can be missed or land in the wrong place. The game's Mods tab shows how many were found.
+
+<details>
+<summary>If a picture lands in the wrong place</summary>
+
+A text file `mods\places.txt` can correct it, one line per picture: the pack, the place in the mod's file name and the right place in
+this version, for example `core.xpp 04ebb080 04f261a0`. `shadercache\picmods.txt` in `infamous-recomp` lists what was found.
+
+</details>
 
 Good to know:
 
@@ -217,8 +192,8 @@ Good to know:
 
 ## DLSS and FSR (optional)
 
-The game can use NVIDIA DLSS / DLAA or AMD FSR for upscaling. FSR 1.0 is built in. The
-others are not part of this port, because their files belong to NVIDIA and AMD, but the launcher can add them:
+FSR 1.0 is built in. DLSS / DLAA and newer FSR are not part of this port, because their files belong to NVIDIA and AMD, but the
+launcher can add them:
 
 1. In the launcher, open **Settings**, **Video**, **Upscaling** and pick an option marked
    **(download)**.
@@ -233,20 +208,8 @@ others are not part of this port, because their files belong to NVIDIA and AMD, 
 
 After that the options are also in the game: pause, then **Settings**, then the **Video** tab. Changes apply right away.
 
-Frame generation is not included. AMD's version is switched off in this port because the picture did not look right.
-
-DLSS and FSR 3.1 were tested for a short time on an RTX 4060 Ti. FSR 4, and AMD and Intel cards, have not been
-tested. Please report problems.
-
-<details>
-<summary>Adding the files by hand</summary>
-
-Download the **source code** ([NVIDIA/DLSS](https://github.com/NVIDIA/DLSS),
-[FidelityFX-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK); **Code**, then **Download ZIP**), not a demo, and
-put it in your inFamous install folder as `dlss-sdk` (`include` and `lib` directly inside) or `fsr-sdk` (`Kits` directly
-inside). Then click **Repair** on the launcher's **Updates** page.
-
-</details>
+Frame generation is not included. DLSS and FSR 3.1 were tested for a short time on an RTX 4060 Ti; FSR 4, and AMD and Intel cards,
+have not been tested. Please report problems.
 
 ## How it works
 
