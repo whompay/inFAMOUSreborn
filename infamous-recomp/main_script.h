@@ -11,7 +11,7 @@
 int g_script_off = 0; uint32_t g_script_cnt[256], g_script_trace = 0, g_script_nat = 0;   /* off / counters: script_fuzz.h */
 extern "C" int g_spawn_on; static int nat_on();   /* main_native.cpp */
 void func_00296250(ppu_context*); void func_00296710(ppu_context*); void func_00292868(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 struct ScW { uint32_t ea; uint8_t was, now; };
 struct ScChk { std::vector<ScW> w; uint32_t th = 0, pc = 0, sp = 0; int left = 0; };
 uint32_t s_sc_th; ScChk s_sc; unsigned s_sc_old = 0;   /* 1: the check as it was in the run of 2026-12-22, for the offline test */

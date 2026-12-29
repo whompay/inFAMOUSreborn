@@ -12,7 +12,7 @@
 #include <algorithm>
 void func_0038D220(ppu_context*); void func_0044A5A8(ppu_context*); void func_004D47F8(ppu_context*); void func_00362410(ppu_context*); void func_004D4460(ppu_context*);
 uint64_t g_tree_t[6]; unsigned g_tree_n[5];   /* offline test: calls, handed back, merges, sorted by the original, pairs of equal length */
-namespace {
+PORT_LOCAL_NS {
 struct TreeBuild {
     struct Node { uint32_t ea; bool parent; float size; __m128 lo, hi; int a, b; };
     struct Pair { int a, b; float size; uint32_t pad; };

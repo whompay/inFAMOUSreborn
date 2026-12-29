@@ -7,7 +7,7 @@
 void func_002CF5C8(ppu_context*); void func_002235C0(ppu_context*); void func_00222D30(ppu_context*); void func_002601F8(ppu_context*); void func_00362480(ppu_context*); void func_0055C74C(ppu_context*);
 void func_00387640(ppu_context*); void func_00220308(ppu_context*); void func_003576C8(ppu_context*); void func_0021C6F8(ppu_context*); void func_004AD270(ppu_context*); void func_002208E0(ppu_context*);
 extern "C" unsigned char g_v243a_stflag[];
-namespace {
+PORT_LOCAL_NS {
 /* a run of guest memory from ours: whole lines at once where nobody watches the line, else in the usual steps */
 inline void fx_put(uint32_t ea, const void* src, uint32_t n)
 {
@@ -179,7 +179,7 @@ static void n_2601F8(ppu_context* c)
 void func_0021FB90(ppu_context*); void func_0021F4B8(ppu_context*); void func_002223C8(ppu_context*); void func_0021EB68(ppu_context*); void func_0021E880(ppu_context*); void func_0021AE98(ppu_context*); void func_002881D0(ppu_context*);
 void func_0018A058(ppu_context*); void func_00219C78(ppu_context*); void func_00219D48(ppu_context*); void func_00219568(ppu_context*); void func_0021C110(ppu_context*); void func_003876A8(ppu_context*); void func_00444AF8(ppu_context*);
 void func_00220838(ppu_context*); void func_0037DC80(ppu_context*); void func_00452AB0(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline float fmad(float a, float b, float c) { return (float)((double)a * b + c); }
 inline void fx_unit(V* m) { for (int i = 0; i < 4; i++) m[i] = _mm_castsi128_ps(_mm_setr_epi32(i == 0 ? 0x3F800000 : 0, i == 1 ? 0x3F800000 : 0, i == 2 ? 0x3F800000 : 0, i == 3 ? 0x3F800000 : 0)); }
 void fx_part(ppu_context* c, uint32_t obj, uint32_t part, V* m)   /* placement of a part of an object */
@@ -295,7 +295,7 @@ static void n_21FB90(ppu_context* c)
 }
 /* ---- bolts and ribbons. 0022CED8: an end of one {point, direction, scale, thing, spot, part}: where it is and where it points. 0022E680: the job of one. 0022D2D0: all of one effect. */
 void func_0022CED8(ppu_context*); void func_0022E680(ppu_context*); void func_0022D2D0(ppu_context*); void func_0008AFF8(ppu_context*); void func_003814A0(ppu_context*); void func_0022C0D8(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline void fx_xyz(uint32_t ea, V v) { alignas(16) __m128i t; _mm_store_si128(&t, _mm_shuffle_epi8(_mm_castps_si128(v), bsw())); fx_put(ea, &t, 12); }
 void fx_end(ppu_context* c, uint32_t L, V& at, V& way)
 {

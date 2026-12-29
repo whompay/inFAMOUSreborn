@@ -8,6 +8,13 @@
  *   3. DLSS evaluate (DLAA: input size == output size) -> out,
  *   4. copy out back into the back buffer.
  * The port's overlay is drawn after this, so the FPS counter and menus never go through DLSS. */
+/* The blocks for this file only. In the installer's build (PORT_PGO_BASENAMES) they have a name: without one, the names of their functions
+ * contain a number made of the folder, and the compiler profile fitted those of no other PC. */
+#ifdef PORT_PGO_NAMES
+#define PORT_LOCAL_NS inline namespace rsx_dlss_l
+#else
+#define PORT_LOCAL_NS namespace
+#endif
 #include <windows.h>
 #include <d3d12.h>
 #include <d3dcompiler.h>
@@ -22,6 +29,8 @@
 #include <string>
 #include <algorithm>
 #include <vector>
+#include <atomic>
+#include <cstddef>
 
 #ifdef PS3RECOMP_NGX
 #include "nvsdk_ngx.h"
@@ -45,7 +54,7 @@
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "d3dcompiler.lib")
 
-namespace {
+PORT_LOCAL_NS {
 
 /* ---------------------------------------------------------------- configuration */
 struct Cfg {
@@ -197,6 +206,9 @@ int ffx_load()
 #endif
 uint32_t s_feat_w = 0, s_feat_h = 0;
 uint32_t s_render_w = 0, s_render_h = 0;   /* the size the game renders at */
+/* 1 = no DLSS / FSR that needs depth and camera, but rsx_hide.inl does: draws are noted, the scene's depth is copied and moving
+ * things are found as for the upscaler; no shift of the picture, no copies of it. Changes between frames only (rsx_dlss_watch_set). */
+int s_watch = 0;
 uint32_t s_out_w = 0, s_out_h = 0;         /* the size DLSS writes (the backbuffer); larger when upscaling */
 uint32_t s_jphases = 16;                   /* jitter sequence length: 8 x (output / render)^2, at least 16 */
 inline bool upscaling() { return s_out_w != s_render_w || s_out_h != s_render_h; }
@@ -432,6 +444,10 @@ bool zdirect()
 #endif
 }
 uint32_t s_zc_w = 0, s_zc_h = 0;
+int s_hd_snap = 0;                        /* the same for rsx_hide.inl */
+ID3D12Resource* s_hd_omv = nullptr;       /* this frame's moving objects, for rsx_hide.inl */
+ID3D12Resource* s_hd_gz = nullptr; uint32_t s_hd_gw = 0, s_hd_gh = 0; int s_hd_gtaken = 0;   /* the depth before the first pane of glass; taken in this frame */
+D3D12_RESOURCE_STATES s_hd_gst = D3D12_RESOURCE_STATE_DEPTH_WRITE;
 int s_zsnap = 0;                          /* scene depth taken since the last DLAA frame */
 int s_csnap = 0;                          /* pre-HUD scene colour taken (into s_in) since the last DLAA frame */
 /* full-screen overlays drawn after the composite: the display buffer before / after each run of them */
@@ -1017,9 +1033,12 @@ float rsx_dlss_render_ratio(void)
     return (g.mode && g.up > 0 && g.up < 5) ? ratio_of(g.up) : 1.0f;
 }
 
+static int watch_want(void);
 void rsx_dlss_device_init(ID3D12Device* dev, uint32_t render_w, uint32_t render_h, uint32_t out_w, uint32_t out_h)
 {
     cfg_load();
+    if (dev) s_dev = dev;
+    struct Latch { ~Latch() { s_watch = watch_want(); } } latch;   /* whichever way this ends */
     s_render_w = render_w; s_render_h = render_h;
     s_out_w = out_w ? out_w : render_w; s_out_h = out_h ? out_h : render_h;
     {   /* NVIDIA's guidance: texture LOD bias log2(render / output) - 1, and 8 x (output / render)^2 jitter phases */
@@ -1030,7 +1049,6 @@ void rsx_dlss_device_init(ID3D12Device* dev, uint32_t render_w, uint32_t render_
     }
     if (g.probe) { s_pskip = g.probe; fprintf(stderr, "[DLSS] probe armed: frame after %d gameplay frames%c", g.probe, 10); }
     if (!g.mode || !dev || s_ngx_ok || s_ffx_ok || s_fsr1_ok || s_failed) return;
-    s_dev = dev;
     if (g.backend == 2) {
         s_fsr1_ok = 1;
         fprintf(stderr, "[FSR1] ready: FSR 1.0 %s, render %ux%u -> output %ux%u, sharpness %.2f stops, mip bias %+.2f%s%c", kFsr1Name[g.up],
@@ -1100,6 +1118,8 @@ void rsx_dlss_device_init(ID3D12Device* dev, uint32_t render_w, uint32_t render_
 }
 
 int rsx_dlss_active(void) { return (s_ngx_ok || s_ffx_ok || s_fsr1_ok) && !s_failed; }
+static int collecting(void) { return s_watch || (rsx_dlss_active() && g.mv); }   /* camera and objects of every scene draw (g.mv is 0 for FSR 1.0) */
+int rsx_dlss_watching(void) { return s_watch; }
 int rsx_dlss_upscaling(void) { return rsx_dlss_active() && upscaling(); }
 int rsx_dlss_probe_on(void) { cfg_load(); return g.probe && s_pstate < 2; }
 float rsx_dlss_mip_bias(void) { cfg_load(); return (g.mode && !s_failed) ? g.mipbias : 0.0f; }
@@ -1132,13 +1152,13 @@ void rsx_dlss_note_draw(const rsx_dlss_draw_info* di, int qualifies)
 {
     if (!di) return;
     if (g.probe && s_pstate < 2) { static std::mutex mx; std::lock_guard<std::mutex> lk(mx); probe_draw(di, qualifies); }
-    if (qualifies && rsx_dlss_active() && g.mv)
+    if (qualifies && collecting())
         cam_note(rec_here(), di->cuse, di->consts, di->vs_hash, di->fp_addr, di->vcount, di->posscale[2], di->posoffset[2]);
 }
 /* The same without the probe, which needs the whole draw. */
 void rsx_dlss_note_scene_draw(const uint32_t* cuse, const float* consts, uint32_t vs_hash, uint32_t fp_addr, uint32_t vcount, float zs, float zo)
 {
-    if (rsx_dlss_active() && g.mv) cam_note(rec_here(), cuse, consts, vs_hash, fp_addr, vcount, zs, zo);
+    if (collecting()) cam_note(rec_here(), cuse, consts, vs_hash, fp_addr, vcount, zs, zo);
 }
 
 /* Every draw, also one that re-uses the constants of the draw before it (note_draw does not see those). */
@@ -1165,7 +1185,7 @@ void rsx_dlss_note_many(uint32_t n, uint32_t last_index, uint32_t zeta_off)
 }
 
 /* v243K: 1 when DLSS / FSR or the probe is configured; the backend skips all per-draw hooks otherwise. */
-int rsx_dlss_hooks_on(void) { cfg_load(); return ((g.mode && g.backend != 2) || g.probe) ? 1 : 0; }
+int rsx_dlss_hooks_on(void) { cfg_load(); return ((g.mode && g.backend != 2) || g.probe || s_watch) ? 1 : 0; }
 
 void rsx_dlss_handoff(int present)
 {
@@ -1199,7 +1219,7 @@ void rsx_dlss_handoff(int present)
         s_rec.comp_done = 1;
     }
     for (RecT* R : s_recs) R->ovl.clear();
-    if (present && rsx_dlss_active() && g.mv) cam_finish(s_rec);
+    if (present && collecting()) cam_finish(s_rec);
     s_exec = s_rec;
     for (const auto& v : zv) if (v.second > best || (v.second == best && v.first < bz)) { best = v.second; bz = v.first; }
     s_exec.zeta = bz;
@@ -1215,15 +1235,15 @@ void rsx_dlss_handoff(int present)
 
 uint32_t rsx_dlss_exec_zeta(void) { return s_exec.zeta; }
 int rsx_dlss_exec_cam(float* m16) { memcpy(m16, s_exec.cam, 64); return s_exec.cam_valid; }
-uint32_t rsx_dlss_exec_last_scene_draw(void) { return rsx_dlss_active() ? s_exec.last_q : 0xFFFFFFFFu; }
-uint32_t rsx_dlss_exec_composite_draw(void) { return rsx_dlss_active() ? s_exec.composite : 0xFFFFFFFFu; }
+uint32_t rsx_dlss_exec_last_scene_draw(void) { return rsx_dlss_active() || s_watch ? s_exec.last_q : 0xFFFFFFFFu; }
+uint32_t rsx_dlss_exec_composite_draw(void) { return rsx_dlss_active() && !s_watch ? s_exec.composite : 0xFFFFFFFFu; }
 int rsx_dlss_exec_overlays(const uint32_t** idx)
 {
     /* DLSS_OVERLAY=0: off (full-screen overlays count as HUD, as before); =<file>: its first character, read twice a second (test) */
     static int on = -1; static const char* file = nullptr; static uint64_t t0 = 0;
     if (on < 0) { const char* e = getenv("DLSS_OVERLAY"); on = !(e && !strcmp(e, "0")); if (e && strlen(e) > 1) file = e; }
     if (file && GetTickCount64() - t0 > 500) { t0 = GetTickCount64(); if (FILE* f = fopen(file, "rb")) { on = fgetc(f) != '0'; fclose(f); } }
-    *idx = s_exec.ovl; return on && rsx_dlss_active() ? s_exec.novl : 0;
+    *idx = s_exec.ovl; return on && rsx_dlss_active() && !s_watch ? s_exec.novl : 0;
 }
 
 /* The render-size colour snapshots must match the render size DLSS was set up for. */
@@ -1299,12 +1319,14 @@ static void z_views()
 static ID3D12Resource* s_srv_for = nullptr;   /* the surface heap slot 0 describes; a new one can get the address of the one just released */
 void rsx_dlss_capture_depth(ID3D12GraphicsCommandList* cl, ID3D12Resource* z, uint32_t* zstate)
 {
-    if (!rsx_dlss_active() || !cl || !z || !zstate) return;
+    if ((!rsx_dlss_active() && !s_watch) || !cl || !z || !zstate) return;
+    if (s_watch && s_hd_gtaken) { s_zsnap = s_hd_snap = 1; return; }   /* the depth from before the glass serves both purposes */
     const D3D12_RESOURCE_DESC d = z->GetDesc();
+    const bool two = zdirect() && !s_watch;   /* last frame's depth is for the upscaler */
     if (!s_zcopy || s_zc_w != (uint32_t)d.Width || s_zc_h != d.Height) {
         if (s_zcopy) rsx_late_wait();
         release(s_zcopy); release(s_zother); s_srv_for = nullptr; s_zi = s_zviews = 0;
-        s_zother = make_tex(DXGI_FORMAT_R24G8_TYPELESS, zdirect() ? (uint32_t)d.Width : 4, zdirect() ? d.Height : 4, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+        s_zother = make_tex(DXGI_FORMAT_R24G8_TYPELESS, two ? (uint32_t)d.Width : 4, two ? d.Height : 4, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
                             D3D12_RESOURCE_STATE_DEPTH_WRITE);
         s_zother_st = D3D12_RESOURCE_STATE_DEPTH_WRITE;
         if (!s_zother) { fail("depth snapshot buffer", 0); return; }
@@ -1313,7 +1335,7 @@ void rsx_dlss_capture_depth(ID3D12GraphicsCommandList* cl, ID3D12Resource* z, ui
         if (!s_zcopy) { fail("depth snapshot buffer", 0); return; }
         s_zcopy_st = D3D12_RESOURCE_STATE_DEPTH_WRITE; s_zc_w = (uint32_t)d.Width; s_zc_h = d.Height;
     }
-    if (zdirect() && !s_zsnap) {   /* the first snapshot of a frame goes into the older of the two */
+    if (two && !s_zsnap) {   /* the first snapshot of a frame goes into the older of the two */
         ID3D12Resource* const t = s_zcopy; s_zcopy = s_zother; s_zother = t;
         const D3D12_RESOURCE_STATES ts = s_zcopy_st; s_zcopy_st = s_zother_st; s_zother_st = ts; s_zi ^= 1;
     }
@@ -1324,12 +1346,12 @@ void rsx_dlss_capture_depth(ID3D12GraphicsCommandList* cl, ID3D12Resource* z, ui
     cl->CopyResource(s_zcopy, z);
     barrier(cl, z, st, orig);
     *zstate = (uint32_t)st;
-    s_zsnap = 1;
+    s_zsnap = 1; s_hd_snap = 1;
 }
 
 } // extern "C"
 
-namespace {
+PORT_LOCAL_NS {
 int s_hist_ok = 0;   /* DLSS history belongs to an unbroken run of gameplay frames */
 int s_last_reset = 1; float s_last_dt = 16.6f;   /* this frame's upscaler reset flag and frame time, for frame generation */
 
@@ -1662,7 +1684,7 @@ int dlss_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb, ID3D12Resource
 } // namespace
 
 #ifdef PS3RECOMP_FFX_FG
-namespace {
+PORT_LOCAL_NS {
 ffxReturnCode_t fg_dispatch(ffxDispatchDescFrameGeneration* params, void* ctx)
 {
     return p_ffxDispatch((ffxContext*)ctx, &params->header);
@@ -1841,8 +1863,8 @@ extern "C" int rsx_dlss_objmv_state(float* cam, float* prev, float* delta, float
 {
     memcpy(cam, s_exec.cam, 64); memcpy(prev, s_prev_cam, 64); memcpy(delta, s_exec.delta, 12);
     sj[0] = (float)s_render_w; sj[1] = (float)s_render_h; sj[2] = s_exec.jx; sj[3] = s_exec.jy;
-    if (!rsx_dlss_active() || g.backend == 2 || !g.mv || !s_exec.cam_valid) return 0;
-    return s_exec.delta_valid && s_prev_cam_valid && s_hist_ok && s_zsnap && s_zcopy ? 3 : 1;
+    if (!collecting() || !s_exec.cam_valid) return 0;
+    return s_exec.delta_valid && s_prev_cam_valid && s_hist_ok && s_zsnap && (s_zcopy || s_hd_gtaken) ? 3 : 1;
 }
 extern "C" int rsx_dlss_objmv_inverse(const float* m, double* o)
 {
@@ -1852,12 +1874,36 @@ extern "C" int rsx_dlss_objmv_inverse(const float* m, double* o)
 }
 extern "C" ID3D12Resource* rsx_dlss_objmv_depth(ID3D12GraphicsCommandList* cl)
 {
+    if (s_watch && s_hd_gtaken) {
+        if (s_hd_gw != s_render_w || s_hd_gh != s_render_h) return nullptr;
+        /* only read here, and by the tiles' shader afterwards: one state for both */
+        barrier(cl, s_hd_gz, s_hd_gst, D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); return s_hd_gz; }
     if (!s_zcopy || s_zc_w != s_render_w || s_zc_h != s_render_h) return nullptr;
     barrier(cl, s_zcopy, s_zcopy_st, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     return s_zcopy;
 }
-extern "C" void rsx_dlss_objmv_set(ID3D12Resource* mv) { s_objmv = mv; }
-extern "C" int rsx_dlss_jitter_on(void) { return rsx_dlss_hooks_on() && g.jitter; }
+extern "C" void rsx_dlss_objmv_set(ID3D12Resource* mv) { s_objmv = s_hd_omv = mv; }
+extern "C" int rsx_dlss_jitter_on(void) { return rsx_dlss_hooks_on() && g.mode && g.backend != 2 && g.jitter; }
+
+extern "C" { extern volatile int g_hide_on, g_hide_rest, g_lab_sw; static void hd_init(void); }   /* rsx_hide.inl */
+static int watch_want(void) { hd_init(); return g_hide_on && !g_hide_rest && !(g_lab_sw & 2048) && s_dev && !(rsx_dlss_active() && g.backend != 2); }
+/* recording and render thread idle, nothing of the next frame noted yet */
+static void notes_clear(void)
+{
+    s_rec = Batch(); s_exec = Batch();
+    for (RecT* R : s_recs) { R->qualifying = R->last_q = 0; R->comp.clear(); R->ovl.clear(); R->zeta.clear(); R->cams.clear(); R->cam_last = 0; R->objs.clear(); }
+    s_hist_ok = 0; s_prev_cam_valid = 0; s_obj_prev_valid = 0; s_zsnap = 0;
+}
+extern "C" int rsx_dlss_watch_due(void) { return watch_want() != s_watch; }
+extern "C" void rsx_dlss_watch_set(void) { s_watch = watch_want(); notes_clear(); }
+/* the end of a presented frame: what dlss_frame does for its own history */
+static void watch_end(void)
+{
+    if (!s_watch) return;
+    const int game = s_exec.qualifying >= 50;
+    if (game && s_exec.cam_valid) { memcpy(s_prev_cam, s_exec.cam, 64); s_prev_cam_valid = 1; } else s_prev_cam_valid = 0;
+    s_hist_ok = game && s_zsnap; s_zsnap = 0;
+}
 
 extern "C" void rsx_dlss_reload(void)
 {
@@ -1870,12 +1916,13 @@ extern "C" void rsx_dlss_reload(void)
 #endif
     s_feat_w = s_feat_h = 0; s_feat_mode = 0;
     release(s_zcopy); release(s_zother); s_zviews = 0; s_srv_for = nullptr; s_zc_w = s_zc_h = 0;
-    release(s_in); s_res_w = s_res_h = 0;                    /* ensure_resources makes every buffer again (FSR 1.0 needs one more) */
+    /* ensure_resources makes every buffer again (FSR 1.0 needs one more); with the upscaler off nobody would, and they stayed: 540 MB at 4K */
+    release(s_in); release(s_out); release(s_mv); release(s_dz); release(s_hud); release(s_prev); release(s_pdz); s_res_w = s_res_h = 0;
+    for (int j = 0; j < RSX_DLSS_OVL_MAX; j++) for (int a = 0; a < 2; a++) release(s_ov[j][a]);
     s_ngx_ok = s_ffx_ok = s_fsr1_ok = s_failed = 0;
-    s_csnap = s_zsnap = s_fsnap = 0; s_hist_ok = 0; s_prev_cam_valid = 0; s_obj_prev_valid = 0;
+    s_csnap = s_fsnap = 0;
     for (int& h : s_ov_have) h = 0;
-    s_rec = Batch(); s_exec = Batch();
-    for (RecT* R : s_recs) { R->qualifying = R->last_q = 0; R->comp.clear(); R->ovl.clear(); R->zeta.clear(); R->cams.clear(); R->cam_last = 0; R->objs.clear(); }
+    notes_clear();
     /* what UPSCALER had been turned into, or the launcher's own choice: the menu's word counts now */
     static const char* const k[] = { "DLSS", "DLSS_MODE", "FSR", "FSR_MODE", "FSR1" };
     for (const char* e : k) _putenv_s(e, "");
@@ -1883,3 +1930,5 @@ extern "C" void rsx_dlss_reload(void)
     g = Cfg(); g_cfg_loaded = 0; cfg_load();
     g.probe = probe; g.fg = rsx_dlss_fg_on();
 }
+
+#include "rsx_hide.inl"   /* scenery behind the last picture */

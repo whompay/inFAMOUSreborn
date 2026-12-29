@@ -573,6 +573,7 @@ int rsx_back_buffers(void);            /* rsx_d3d12_backend.c: picture buffers i
 /* local: detail distances, live (0 / -1 = as started): rsx_d3d12_backend.c lodtab_tick; lodx_v231.h; car_v233.h; infamous_clock_probe.h; stubs.cpp */
 volatile float g_set_lod_class = 0.0f, g_set_car_park = 0.0f;
 volatile int g_set_lod_shadow = -1, g_set_adapt_lod = -1, g_set_anim_lod = -1;
+void rsx_grow_settings(void); int rsx_mem_of(const char* key, const char* v, int* upto); void rsx_mem_line(char* t, size_t cap);   /* rsx_grow.h: storage for drawing */
 void rsx_gfxset(const char* key, const char* v, int boot);   /* rsx_gfxset.h: graphics settings while the game runs */
 int rsx_gfxset_fixed(void);
 extern volatile int g_win_fullscreen;   /* rsx_d3d12_backend.c window proc (F11) */
@@ -615,6 +616,7 @@ static MItem s_mi[] = {
     { "UI_FPS_CAP",      "Frame Rate Limit",   0, 16, { "0", "240", "200", "180", "165", "144", "120", "100", "90", "82", "72", "60", "50", "45", "40", "30" },
                                                      { "Off", "240 FPS", "200 FPS", "180 FPS", "165 FPS", "144 FPS", "120 FPS", "100 FPS", "90 FPS", "82 FPS", "72 FPS", "60 FPS", "50 FPS", "45 FPS", "40 FPS", "30 FPS" } },   /* v209b: Auto removed; local: 72..240 added, stays a < > row (mi_slider) */
     { "LOW_LATENCY",     "Low Latency",        0, 4, { "0", "1", "2", "3" }, { "Off", "On", "On + NVIDIA Reflex", "On + Reflex Boost" } },   /* rsx_reflex.h; the last two only where the driver has Reflex (menu_open) */
+    { "MEM_FULL",        "Graphics Memory",    0, 2, { "0", "1" }, { "As Needed", "Reserved" } },   /* rsx_grow.h */
     { "KBM_GLYPHS",      "Button Prompts",     0, 3, { "1", "0", "2" }, { "Automatic", "Controller", "Keyboard & Mouse" } },
     /* local: our own button icons (rsx_padicons.h, tools/make_pad_icons.py), order = PAD_KIND_* in pad_sdl3.h */
     { "PAD_ICONS",       "Controller Icons",   0, 9, { "auto", "original", "ds3", "ds4", "ds5", "x360", "xone", "xser", "swpro" },
@@ -635,6 +637,10 @@ static MItem s_mi[] = {
     { "TEX_MIPS",        "Mipmaps",            0, 2, { "1", "0" }, { "On", "Off" } },
     /* the port's detail distances, so far only launcher variables */
     { "LOD_CLASS_SCALE", "Detail Distance",    0, 6, { "1", "1.25", "1.5", "2", "2.5", "3" }, { "Original", "1.25x", "1.5x (default)", "2x", "2.5x", "3x" } },
+    { "BLOCK_SLOTS",     "Detailed City Blocks", 0, 4, { "8", "10", "12", "16" }, { "8 (original)", "10", "12", "16" } },
+#ifdef PS3RECOMP_DLSS
+    { "HIDE_LAST",       "Skip Covered Scenery", 0, 2, { "1", "0" }, { "On", "Off (original)" } },   /* ps3_hide.h */
+#endif
     { "LOD_SHADOW_ORIG", "Detail Distance in Shadows", 0, 2, { "1", "0" }, { "Original", "Same as Picture" } },
     { "CAR_PARK_SCALE",  "Parked Car Distance", 0, 4, { "1", "1.5", "2", "3" }, { "Original", "1.5x", "2x", "3x" } },
     { "ANIM_LOD",        "Crowd Animation",    0, 2, { "0", "1" }, { "Every Frame", "Every 2nd Frame" } },
@@ -683,11 +689,11 @@ int rsx_reflex_available(void); extern volatile int g_set_reflex;
 static int mi_tab(int i)
 {
     const char* k = s_mi[i].key;
-    static const char* const video[] = { "FULLSCREEN", "RES_SCALE", "UPSCALER", "FSR_FG", "PRESENT_VSYNC", "BACK_BUFFERS", "UI_FPS_CAP", "LOW_LATENCY" };
+    static const char* const video[] = { "FULLSCREEN", "RES_SCALE", "UPSCALER", "FSR_FG", "PRESENT_VSYNC", "BACK_BUFFERS", "UI_FPS_CAP", "LOW_LATENCY", "MEM_FULL" };
     if (i >= MOD_0) return *k ? TAB_MODS : -1;
     if (!strncmp(k, "PAD_", 4) || !strcmp(k, "KBM_GLYPHS")) return TAB_CONTROLS;
     for (int v = 0; v < (int)(sizeof video / sizeof video[0]); v++) if (!strcmp(k, video[v])) return TAB_VIDEO;
-    if (mi_live_gfx(k) || strstr(k, "LOD") || !strcmp(k, "CAR_PARK_SCALE")) return TAB_GRAPHICS;
+    if (mi_live_gfx(k) || strstr(k, "LOD") || !strcmp(k, "BLOCK_SLOTS") || !strcmp(k, "HIDE_LAST") || !strcmp(k, "CAR_PARK_SCALE")) return TAB_GRAPHICS;
     return TAB_GENERAL;
 }
 static int tab_side(int t) { return t == TAB_VIDEO || t == TAB_GRAPHICS || t == TAB_MODS; }
@@ -705,6 +711,7 @@ static const char* mi_help(int i)
         { "BACK_BUFFERS",    "Double can be a little more responsive with VSync on; triple is usually smoother." },
         { "UI_FPS_CAP",      "Highest frame rate. A limit saves power and heat." },
         { "LOW_LATENCY",     "Starts each frame as late as possible, so the picture follows the controller sooner. Helps most without a frame rate limit when the GPU is the bottleneck." },
+        { "MEM_FULL",        "As Needed takes memory when a scene needs it; the first time in a heavy place that can stutter for a moment. Reserved takes enough for the heaviest places at once and keeps it." },
         { "FSR_FG",          "AMD frame generation: one made-up frame between two real ones." },
         { "SHADOWS",         "Off puts everything in full light. Only for comparing or very weak GPUs." },
         { "SHADOW_RES",      "Finer shadows: thin things like power lines keep theirs. Costs GPU time." },
@@ -712,7 +719,9 @@ static const char* mi_help(int i)
         { "DIST_BLUR",       "No Haze keeps the far blur but not the glow it puts around nearer things. Off shows the distance sharp, objects popping in too." },
         { "TEX_ANISO",       "Sharper ground and walls seen at a flat angle." },
         { "TEX_MIPS",        "Off = distant surfaces shimmer. Only for comparing." },
-        { "LOD_CLASS_SCALE", "How far away buildings, cars and people keep their full detail. Costs CPU time." },
+        { "LOD_CLASS_SCALE", "How far away things keep their full detail, within the city blocks loaded in detail (see Detailed City Blocks). Costs CPU time." },
+        { "BLOCK_SLOTS",     "How many city blocks around you are loaded in full. The others are blurry stand-ins. Best with Detail Distance 2x or more. Costs CPU time, most of all high up." },
+        { "HIDE_LAST",       "Scenery that stands fully behind buildings is not drawn. Saves CPU time." },
         { "LOD_SHADOW_ORIG", "Same as Picture: shadows are cast by the detailed models as far out as you see them. Costs CPU time." },
         { "CAR_PARK_SCALE",  "How far away parked cars appear and vanish." },
         { "ANIM_LOD",        "Every 2nd Frame: simple characters move at half the frame rate. Saves CPU time." },
@@ -792,12 +801,17 @@ static void menu_apply(int i, HWND hwnd)
     else if (!strcmp(m->key, "PAD_DZ_RIGHT")) g_ui_pad_dz_r = atoi(v);
     else if (!strcmp(m->key, "PAD_DZ_LEFT")) g_ui_pad_dz_l = atoi(v);
     else if (!strcmp(m->key, "PAD_CAM_ACCEL")) g_ui_pad_cam_accel = atoi(v);
-    else if (!strcmp(m->key, "LOD_CLASS_SCALE")) g_set_lod_class = (float)atof(v);
+    else if (!strcmp(m->key, "LOD_CLASS_SCALE")) { g_set_lod_class = (float)atof(v); rsx_grow_settings(); }
+    else if (!strcmp(m->key, "BLOCK_SLOTS")) { extern int blocks_set(int n); blocks_set(atoi(v)); rsx_grow_settings(); }   /* infamous-recomp/main_blocks.h */
+    else if (!strcmp(m->key, "MEM_FULL")) rsx_grow_settings();
+#ifdef PS3RECOMP_DLSS
+    else if (!strcmp(m->key, "HIDE_LAST")) { extern void ps3_hide_set(int on); ps3_hide_set(atoi(v)); }
+#endif
     else if (!strcmp(m->key, "LOD_SHADOW_ORIG")) g_set_lod_shadow = atoi(v);
     else if (!strcmp(m->key, "CAR_PARK_SCALE")) g_set_car_park = (float)atof(v);
     else if (!strcmp(m->key, "ANIM_LOD")) g_set_anim_lod = atoi(v);
     else if (!strcmp(m->key, "ADAPT_LOD")) g_set_adapt_lod = atoi(v);
-    else if (mi_live_gfx(m->key)) rsx_gfxset(m->key, v, 0);
+    else if (mi_live_gfx(m->key)) { rsx_gfxset(m->key, v, 0); if (!strcmp(m->key, "SHADOW_DIST")) rsx_grow_settings(); }
 }
 static unsigned char s_mi_own[MI_N];   /* set to something the list does not have: shown as the default, left alone until changed */
 static const char* settings_path(void) { const char* e = getenv("SETTINGS_FILE"); return e && *e ? e : "settings.ini"; }   /* SETTINGS_FILE: benches */
@@ -1161,6 +1175,9 @@ static void build_menu(void)
                 while (ll > 1 && text_width(m->label, ll, lsz) > x1 - x0 - lsz * 5.5f) ll--;
                 text_draw("...", 3, x0 + text_width(m->label, ll, lsz), y, lsz, col); }
             text_draw(m->label, ll, x0, y, lsz, col);
+            int upto = 0; const int mb = !mi_restart(r) && (s_menu_tab == TAB_VIDEO || s_menu_tab == TAB_GRAPHICS) ? rsx_mem_of(m->key, m->val[m->cur], &upto) : 0;   /* about how much graphics memory this setting takes */
+            if (mb > 0) { char mt[24]; float g2[4]; rgba(g2, 0.50f, 0.56f, 0.62f, 1); if (mb < 1000) snprintf(mt, sizeof mt, "%s%d MB", upto ? "up to " : "", mb); else snprintf(mt, sizeof mt, "%.1f GB", mb / 1024.0);
+                          text_draw(mt, (int)strlen(mt), x0 + text_width(m->label, ll, lsz) + 10.0f, y + rh * 0.15f, lsz * 0.7f, g2); }
             if (mi_restart(r)) { const char* rs = "(restart)"; float lw = text_width(m->label, (int)strlen(m->label), lsz);
                               float g2[4]; rgba(g2, 0.45f, 0.45f, 0.45f, 1); text_draw(rs, 9, x0 + lw + 12.0f, y + rh * 0.15f, lsz * 0.7f, g2); }   /* v243K: scales with the row */
             if (mi_slider(r)) {   /* local: slider -- track, fill, knob, value on the right */
@@ -1192,7 +1209,9 @@ static void build_menu(void)
         float y2[4]; rgba(y2, 1.0f, 0.82f, 0.35f, 1); text_draw(n, (int)strlen(n), cx - text_width(n, (int)strlen(n), fsz) * 0.5f, bot - mix(62.0f, 48.0f, sl), fsz, y2); }
     if (sl > 0.5f && !s_menu_confirm && !(note && s_menu_sel < MI_N && mi_restart(s_menu_sel))) {   /* what the selected setting does */
         const char* t = mi_help(s_menu_sel); float hc[4]; rgba(hc, 0.85f, 0.88f, 0.92f, (sl - 0.5f) * 2.0f);
-        if (*t) text_wrap(t, x0, y + 10.0f, x1 - x0, 15.5f, hc);
+        float ht = y + 10.0f;
+        if (s_menu_tab == TAB_VIDEO || s_menu_tab == TAB_GRAPHICS) { char ml[128]; rsx_mem_line(ml, sizeof ml); text_draw(ml, (int)strlen(ml), x0, ht, 14.0f, gr); ht += 24.0f; }
+        if (*t) text_wrap(t, x0, ht, x1 - x0, 15.5f, hc);
     }
 confirm:
     if (s_menu_confirm) {
@@ -1430,7 +1449,7 @@ static void uiov_draw_list(ID3D12GraphicsCommandList* cl, D3D12_CPU_DESCRIPTOR_H
 volatile int g_uiov_show_fps = 0;
 #define HF_N 16384                       /* a minute at 270 FPS */
 static float s_hf[HF_N]; static unsigned s_hf_i = 0, s_hf_n = 0;   /* frame times in ms, newest at s_hf_i - 1 */
-static float s_hf_low1 = 0, s_hf_low01 = 0, s_hf_cpu = 0, s_hf_top = 20.0f;
+static float s_hf_low1 = 0, s_hf_low01 = 0, s_hf_cpu = 0;
 static int hf_cmp(const void* a, const void* b) { const float x = *(const float*)a, y = *(const float*)b; return x < y ? 1 : x > y ? -1 : 0; }
 /* lows: the mean of the slowest 1 % (0.1 %) of the frames of the last 60 seconds, as a frame rate */
 static void hf_lows(void)
@@ -1573,24 +1592,20 @@ static void hud_detail(void)
     hud_text(x0 + HP_W * 0.55f, y0 + 40.0f, 15.0f, gr, 0, "0.1%% low"); hud_text(r, y0 + 40.0f, 15.0f, wt, 1, s_hf_low01 > 0 ? "%.0f" : "-", s_hf_low01);
     {   /* the last 244 frames as a line, newest on the right; higher = longer */
         const float gy0 = y0 + 62.0f, gy1 = gy0 + 48.0f, gh = gy1 - gy0; const int n = (int)(r - l) + 1; static LPt p[512];
-        float mx = 0; double sum = 0; int m = 0;
-        for (int i = 0; i < n && i < 512 && i < (int)s_hf_n; i++) { const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)]; if (f > mx) mx = f; sum += f; m++; }
-        const float mean = m ? (float)(sum / m) : 0; static const float tops[] = { 5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 500, 1000 }; static int k = 3; static float top = 20.0f;
-        /* the scale: an even line sits a little above the middle. It grows at once when it has to, shrinks only when a lot is free, and glides */
-        const float need = mx * 1.08f > mean * 1.5f ? mx * 1.08f : mean * 1.5f;
-        while (k < 12 && tops[k] < need) k++; while (k > 0 && tops[k - 1] > need * 1.15f) k--;
-        if (s_hf_n < 3) top = tops[k]; else top += (tops[k] - top) * (tops[k] > top ? 0.30f : 0.06f);
-        s_hf_top = tops[k];
+        double sum = 0; int m = 0;
+        for (int i = 0; i < n && i < 512 && i < (int)s_hf_n; i++) { const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)]; sum += f; m++; }
+        /* a fixed scale, the one MSI Afterburner uses: zoomed in to the frame times of the moment, jumps of 1 ms looked like stutter */
+        const float mean = m ? (float)(sum / m) : 0, top = 50.0f;
         rgba(c, 1, 1, 1, 0.05f); rect(l, gy0, r, gy1, c, c, 0);
-        rgba(c, 1, 1, 1, 0.09f); for (int i = 0; i <= 4; i++) { const float y = gy0 + gh * 0.25f * (float)i; rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); }
-        if (top > 16.7f && top < 60.0f && fabsf(mean - 16.667f) > 3.0f) { const float y = gy1 - gh * 16.667f / top; rgba(c, 1, 1, 1, 0.28f); rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); hud_text(l + 2.0f, y - 12.5f, 11.0f, gr, 0, "60 FPS"); }
+        rgba(c, 1, 1, 1, 0.09f); for (int i = 0; i <= 5; i++) { const float y = gy0 + gh * 0.20f * (float)i; rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); }
+        if (fabsf(mean - 16.667f) > 3.0f) { const float y = gy1 - gh * 16.667f / top; rgba(c, 1, 1, 1, 0.28f); rect(l, y - 0.35f, r, y + 0.35f, c, c, 0); hud_text(l + 2.0f, y - 12.5f, 11.0f, gr, 0, "60 FPS"); }
         for (int i = 0; i < m; i++) {
             const float f = s_hf[(s_hf_i - 1u - (unsigned)i) & (HF_N - 1)], h = f >= top ? gh : gh * f / top, a = i > n - 45 ? 0.15f + 0.85f * (float)(n - 1 - i) / 44.0f : 1.0f;
             p[i].x = r - (float)i; p[i].y = gy1 - h;
             if (f > mean * 2.5f && f > 12.0f) rgba(p[i].c, 1.0f, 0.42f, 0.38f, a); else if (f > mean * 1.5f && f > 8.0f) rgba(p[i].c, 1.0f, 0.80f, 0.35f, a); else rgba(p[i].c, 0.45f, 0.80f, 1.0f, a);
         }
         if (m > 1) line_strip(p, m, 1.1f);
-        hud_text(r - 2.0f, gy0 + 0.5f, 11.0f, gr, 1, "%.0f ms", s_hf_top);
+        hud_text(r - 2.0f, gy0 + 0.5f, 11.0f, gr, 1, "%.0f ms", top);
     }
     const float gpu = g_hud_gpu_ms;
     if (gpu > 0) hud_text(l, y0 + 115.0f, 15.0f, wt, 0, "GPU %.1f ms", gpu); else hud_text(l, y0 + 115.0f, 15.0f, gr, 0, "GPU -");
@@ -1599,9 +1614,15 @@ static void hud_detail(void)
     if (g_hud_size[0] != g_hud_size[2]) hud_text(r, y0 + 134.5f, 13.0f, gr, 1, "%up to %up", g_hud_size[1], g_hud_size[3]);
     else if (g_hud_size[1]) hud_text(r, y0 + 134.5f, 13.0f, gr, 1, "%up", g_hud_size[1]);
     /* what a frame waits for: the GPU when its own work fills the frame, else the limit or the screen when one is reached */
-    const char* w = "CPU";
-    if (gpu > 0 && gpu > ms * 0.90f) w = "GPU";
-    else {
+    /* steady: the share of the frame the GPU works, averaged over ~0.6 s; another answer must hold for a second, and has to be clear of the border */
+    static float share = 0; static int is = 0, nx = 0; static ULONGLONG at = 0, since = 0; const ULONGLONG tn = GetTickCount64();
+    if (gpu > 0 && ms > 0) {
+        const float s = gpu / ms > 1.2f ? 1.2f : gpu / ms, dt = (float)(tn - at); if (!at || dt > 2000.0f) share = s; else share += (s - share) * (dt / (dt + 600.0f)); at = tn;
+        const float up = is == 2 ? 0.90f : 0.95f, lo = is == 0 ? 0.87f : 0.82f; const int k = share >= up ? 2 : share >= lo ? 1 : 0;   /* 0 CPU, 1 both, 2 GPU */
+        if (k == is) nx = k; else if (k != nx) { nx = k; since = tn; } else if (tn - since > 1000) is = k;
+    } else is = 0;
+    static const char* const k_lim[3] = { "CPU", "CPU and GPU", "GPU" }; const char* w = k_lim[is];
+    if (is != 2) {
         DEVMODEW dm; static float hz = 0; static ULONGLONG hz_t = 0; const ULONGLONG now = GetTickCount64();
         if (now - hz_t > 5000) { hz_t = now; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm; hz = EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &dm) ? (float)dm.dmDisplayFrequency : 0; }
         if (g_ui_fps_cap > 1 && s_fps_val > g_ui_fps_cap * 0.985) w = "frame rate limit";

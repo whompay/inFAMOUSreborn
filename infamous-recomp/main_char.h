@@ -9,7 +9,7 @@
 bool anim_arena_in(void); void anim_arena_out(void);   /* anim_par.cpp: its helper threads use the same animation memory */
 void func_004013C0(ppu_context*); void func_00400DB0(ppu_context*); void func_00400EE8(ppu_context*); void func_004011A8(ppu_context*); void func_00401050(ppu_context*); void func_004012C8(ppu_context*);
 void func_000257F0(ppu_context*); void func_0001DCD8(ppu_context*); void func_00388588(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline uint32_t rd8(uint32_t a) { return vm_base[a]; }
 inline void cw32(uint32_t a, uint32_t v) { v = _byteswap_ulong(v); memcpy(vm_base + a, &v, 4); }   /* animation memory: nothing watches it */
 inline void cwf(uint32_t a, float f) { uint32_t u; memcpy(&u, &f, 4); cw32(a, u); }

@@ -2478,6 +2478,7 @@ static u32 spurs_hot_wids(void)
         fprintf(stderr, "[spurs-kern] v147 hot poll (ABX 0x800): SPURS_HOT_WIDS mask 0x%04X, SPURS_HOT_POLL_US=%s\n", m,
                 getenv("SPURS_HOT_POLL_US") ? getenv("SPURS_HOT_POLL_US") : "40");
     }
+    if (__builtin_expect(g_lab_hot != 0, 0)) return (u32)(g_lab_hot - 1);   /* LIVE_AB hot:<mask> */
     return m;
 }
 /* v241A V241A_HOTX_WIDS=<wid,...> (default empty = old): extra workloads that get the v147 hot-lane mode + spin poll

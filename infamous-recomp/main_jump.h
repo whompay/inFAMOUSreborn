@@ -6,7 +6,7 @@
  * An edge {object, edge list, number}; a place {along, ?, ?, angle}. Edge kinds: 0 a point, 1 a line of points, 2 a curve (its points by the original). */
 void func_001C1D18(ppu_context*); void func_001C1EF8(ppu_context*); void func_001C46C8(ppu_context*); void func_001C66B8(ppu_context*); void func_00284008(ppu_context*); void func_00286658(ppu_context*);
 void func_00353A80(ppu_context*); void func_00389200(ppu_context*); void func_001C0C00(ppu_context*); void func_001B7070(ppu_context*); void func_001C1990(ppu_context*); void func_0037CA98(ppu_context*); void func_00388588(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 using V = __m128;
 inline V jspl(V v, int i) { return i == 0 ? _mm_shuffle_ps(v, v, 0) : i == 1 ? _mm_shuffle_ps(v, v, 0x55) : i == 2 ? _mm_shuffle_ps(v, v, 0xAA) : _mm_shuffle_ps(v, v, 0xFF); }
 inline V jmad(V a, V b, V c) { return _mm_add_ps(_mm_mul_ps(a, b), c); }
@@ -152,7 +152,7 @@ static void n_1C66B8(ppu_context* c)
     const uint64_t out = c->gpr[3]; V m[4]; jframe(c, m, e, f, (uint32_t)c->gpr[5], kind, (float)c->fpr[1]); for (int i = 0; i < 4; i++) stg((uint32_t)out + 16 * i, m[i]); c->gpr[3] = out;
 }
 /* ---- the search along one edge */
-namespace {
+PORT_LOCAL_NS {
 inline uint32_t jslot0(uint32_t obj) { return rd32(rd32(rd32(obj))); }
 inline int jcmp(int n, uint32_t a, uint32_t b) { for (int i = 0; i < n; i++) { const float x = rdf(a + 4 * i), y = rdf(b + 4 * i); if (x < y) return -1; if (x > y) return 1; } return 0; }   /* 00387AD0 */
 }
@@ -160,7 +160,7 @@ inline int jcmp(int n, uint32_t a, uint32_t b) { for (int i = 0; i < n; i++) { c
  * score[0] too low, [1] side speed, [2] too far, [3] too late, [4] the rest, [5] the edge does not allow it here. */
 void func_001BFA78(ppu_context*); void func_001C39D8(ppu_context*); void func_001C31E8(ppu_context*); void func_001C3CC0(ppu_context*); void func_001B5D80(ppu_context*);
 void func_003840B0(ppu_context*); void func_003885C0(ppu_context*); void func_00444650(ppu_context*); void func_004454A8(ppu_context*); void func_00445D90(ppu_context*); void func_00444270(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline float jcallf(ppu_context* c, void (*fn)(ppu_context*), float a, float b) { JFrame f(c, 0x80); c->fpr[1] = a; c->fpr[2] = b; fn(c); drain(c); return (float)c->fpr[1]; }
 inline bool jfin(float x) { return (jbf(x) & 0x7F800000) != 0x7F800000; }
 inline bool jexp1(float x, int add, float& out)   /* 00445838: e^x * 2^add; false: the rare cases */
@@ -373,7 +373,7 @@ static void n_389200(ppu_context* c)   /* three places first, outwards while it 
 /* ---- 001C5E30: all edges near a box. r3 the list of objects with edges, r4 the box, v2 a time (an object may move that long), r7 the result {array, count, ?, room}: {object, edges, taken flag} each.
  * An object's edges are split in parts {place, end, low corner, high corner}, 0x20 bytes each, every part and every edge with its own box. */
 void func_001C5E30(ppu_context*); void func_00355280(ppu_context*); void func_0037CC78(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline bool jown(uint32_t body) { return rd32(rd32(rd32(body) + 0x50)) == PGM(0x286658); }
 inline bool jstill(uint32_t on, uint32_t part)   /* 00286658 gives nothing for this part: the whole object without a mover, or a joint without two poses at different times */
 {

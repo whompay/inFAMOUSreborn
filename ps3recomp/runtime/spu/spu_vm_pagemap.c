@@ -27,6 +27,19 @@ unsigned char g_vm_page_bitmap[65536 / 8];
 extern unsigned char* vm_base;
 volatile long long g_vmpage_n, g_vmpage_ns, g_vmpage_max, g_vmpage_seeded, g_vmpage_slow;
 static void vmpage_set(uint32_t pg) { __atomic_fetch_or(&g_vm_page_bitmap[pg >> 3], (unsigned char)(1u << (pg & 7)), __ATOMIC_RELAXED); }
+/* [addr, addr + size) has just been committed readable and writable: every whole 64 KB page of it is marked at once, so nobody has to
+ * ask for it later. The game's fault handler commits one page at a time while a part of the city loads; until 2026-12-27 those
+ * pages were unknown here, and the first job lane to touch one had to ask Windows (up to 3.6 ms, see below).
+ * May be called inside the fault handler: no locks, no memory. VMPAGE_MARK=0: off, as before (test). */
+volatile long long g_vmpage_marked;
+void spu_vm_pages_committed(uint32_t addr, uint64_t size)
+{
+    static int on = -1; if (on < 0) { const char* e = getenv("VMPAGE_MARK"); on = !(e && *e == '0'); }
+    if (!on) return;
+    const uint64_t end = ((uint64_t)addr + size) >> 16; long long n = 0;
+    for (uint64_t pg = ((uint64_t)addr + 0xFFFFu) >> 16; pg < end && pg < 65536u; pg++, n++) vmpage_set((uint32_t)pg);
+    __atomic_fetch_add(&g_vmpage_marked, n, __ATOMIC_RELAXED);
+}
 int spu_vm_page_miss(uint32_t pg)
 {
     static int run = -1; if (run < 0) { const char* e = getenv("VMPAGE_RUN"); run = !(e && *e == '0'); }

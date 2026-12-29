@@ -97,7 +97,7 @@ static __attribute__((noinline)) void e8_pd_start(e8_pd* s, const uint8_t* ls, u
 }
 D4_INL uint32_t e8_pd_entry(const e8_pd* s, uint32_t rec)
 {
-    if (rec >= SD_AREA_END || (rec & 15)) return 0;
+    if (!SD_IN_AREA(rec) || (rec & 15)) return 0;
     const PdSlot* const t = pd_find(rec | s->var, 0);
     if (!t) return 0;
     const uint32_t i = __atomic_load_n(&t->idx, __ATOMIC_ACQUIRE);

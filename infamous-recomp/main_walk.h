@@ -9,7 +9,7 @@ void func_0014D858(ppu_context*); void func_00253028(ppu_context*); void func_00
 void func_00337030(ppu_context*); void func_002524D0(ppu_context*); void func_00497250(ppu_context*); void func_00495220(ppu_context*);
 void func_0025CD40(ppu_context*); void func_0025BB90(ppu_context*); void func_0025B920(ppu_context*); void func_002995F0(ppu_context*); void func_003D6130(ppu_context*); void func_00299AF8(ppu_context*); void func_0025CF00(ppu_context*);
 void func_0025B9C8(ppu_context*); void func_00323E40(ppu_context*); void func_00258278(ppu_context*); void func_0031E090(ppu_context*); void func_00260C10(ppu_context*); void func_0025E418(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 /* fixed places of the game (the original reads them from its tables of addresses) */
 constexpr uint32_t W_GCM = 0x8E40D4 /* the command buffer {begin, end, next, more} */, W_GCMP = 0x9689A4 /* pointer to the one in use */, W_CUR = 0x7CD088 /* the batch being drawn */, W_VIEW = 0x7CD080,
     W_ST = 0x906490, W_FRAG = 0x968A00, W_PASS = 0x7CD084, W_SCR = PGM(0x7899EC), W_MAT = 0x917900, W_H = 0x8E3880, W_ITER = 0x9B6B8C;

@@ -118,8 +118,14 @@ pub fn link_game(ws_root: &Path, link_name: &str, game_root: &Path) -> Result<()
     ));
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // Always in quotes: cmd takes `&`, `^`, `,` and `;` in a folder name for its own signs.
         let mut c = Command::new("cmd");
-        c.arg("/c").arg("mklink").arg("/J").arg(&dst).arg(&target);
+        c.raw_arg(format!(
+            "/s /c \"mklink /J \"{}\" \"{}\"\"",
+            dst.display(),
+            target.display()
+        ));
         c.stdout(std::process::Stdio::null());
         util::run(&mut c).ctx(|| "creating the game folder junction")?;
     }

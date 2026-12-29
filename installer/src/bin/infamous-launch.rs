@@ -517,6 +517,7 @@ impl App {
             start_menu: false,
             game_title: self.title.clone(),
             link_name: String::new(), // the game is a folder: nothing is copied
+            keep: true,
             kit: self.adding.map(|a| a.kit),
         };
         self.installer = Some(Installer::start(opts, self.repaint.clone()));
@@ -941,6 +942,7 @@ impl App {
                 .zip(info)
                 .and_then(|(m, i)| m.edition(&i.title_id).link_name.clone())
                 .unwrap_or_default(),
+            keep: false,
             kit: None,
         };
         self.adding = None;

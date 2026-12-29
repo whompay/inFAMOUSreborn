@@ -13,8 +13,10 @@
  *
  * Tests: CMDBUF_GAME_KB=<KB> shortens the game's own room, CMDBUF_AB_MS=<ms> takes turns between the game's room and ours. */
 extern "C" { int ps3_gcm_map_own(uint32_t ea, uint32_t io, uint32_t size); void ppu_register_function(uint64_t addr, void (*fn)(ppu_context*)); }
-namespace {
-constexpr uint32_t CB_AREA = 0x4E800000u, CB_AREA_END = 0x4FE00000u;   /* above everything sys_memory.c gives out */
+PORT_LOCAL_NS {
+/* above everything sys_memory.c gives out and rsx_gfxset.h's pool, below the HLE heap. The place in the graphics range follows from the address
+ * (one distance for everything the game calls), so this gap is all there is: 2 x 10 MB, or 2 x 15 with the lower start */
+uint32_t CB_AREA = 0x4E800000u; constexpr uint32_t CB_AREA_END = 0x50000000u;
 struct CmdRoom {
     int mb = 10, ab_ms = 0; uint32_t game_kb = 0;
     int state = 0;                                    /* 1 = our area is ready, -1 = not possible */
@@ -36,7 +38,7 @@ void cb_frame(uint32_t c, uint32_t D)
     const uint32_t start = rd32(D + 0x70); const int k = start == rd32(D + 0x64) ? 0 : start == rd32(D + 0x68) ? 1 : -1;
     if (k < 0) return;
     /* the same buffer twice in a row: the frame before was thrown away */
-    if (s_cb.last == k) { const unsigned l = ++s_cb.n[s_cb.arm].lost; if (l <= 10 || l % 500 == 0) fprintf(stderr, "[CMDBUF] frame thrown away: %s room was full (%u so far)\n", s_cb.arm ? "our" : "the game's", l); }
+    if (s_cb.last == k) { const unsigned l = ++s_cb.n[s_cb.arm].lost; if (l <= 10 || l % 500 == 0) fprintf(stderr, "[CMDBUF] frame thrown away: %s room was full (%u so far), %u KB wanted\n", s_cb.arm ? "our" : "the game's", l, s_cb.peak >> 10); }
     s_cb.last = k; s_cb.n[s_cb.arm].frames++; if (s_cb.peak > s_cb.n[s_cb.arm].peak) s_cb.n[s_cb.arm].peak = s_cb.peak;
     const long long us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(), now = us / 1000;
     static int before = -1;   /* frame time: only frames whose neighbour before had the same room */
@@ -62,7 +64,8 @@ void cb_piece(ppu_context* ctx)
 }
 extern "C" void cmd_room_init(void)
 {
-    s_cb.mb = cb_env("CMDBUF_MB", 10); s_cb.mb = s_cb.mb <= 0 ? 0 : s_cb.mb < 5 ? 5 : s_cb.mb > 10 ? 10 : s_cb.mb;
+    s_cb.mb = cb_env("CMDBUF_MB", cb_env("BLOCK_ROOM", 16) > 8 ? 15 : 10); s_cb.mb = s_cb.mb <= 0 ? 0 : s_cb.mb < 5 ? 5 : s_cb.mb > 15 ? 15 : s_cb.mb;   /* more blocks (main_blocks.h) = more to draw */
+    if (s_cb.mb > 10) CB_AREA = 0x4E200000u;
     s_cb.game_kb = (uint32_t)cb_env("CMDBUF_GAME_KB", 0); s_cb.ab_ms = cb_env("CMDBUF_AB_MS", 0);
     ppu_register_function(PGM(0x298288), cb_piece);
 }

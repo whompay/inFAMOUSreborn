@@ -88,11 +88,11 @@ static void wlv_joined(BackendCtx* c, u32 a0, u32 na, u32 b0, u32 nb)
             if (a->fp_meta_valid) { F(fp_code_hash) F(fp_const_count) F(fp_tex_mask) }
 #undef F
             if (a->is_clear || a->vs_idx < 0 || a->vs_idx >= s_d3d.vp_vs_n) continue;
-            const VPVSEntry* const ve = &s_d3d.vp_vs[a->vs_idx]; const char* const V = (const char*)s_d3d.vp_cb_mapped + (u64)par * s_max_draws * VP_CB_STRIDE; const char* const P = (const char*)s_d3d.vp_fpcb_mapped + (u64)par * s_max_draws * VP_FPCB_STRIDE;
-            const char* const va = V + (u64)a->vcb_slot * VP_CB_STRIDE; const char* const vb = V + (u64)b->vcb_slot * VP_CB_STRIDE; int d = 0;
+            const VPVSEntry* const ve = &s_d3d.vp_vs[a->vs_idx];
+            const char* const va = vcb_cpu(par, a->vcb_slot); const char* const vb = vcb_cpu(par, b->vcb_slot); int d = 0;
             for (u32 h = 0; h < RSX_MAX_VERTEX_CONSTANTS && !d; h++) if (!ve->cvalid || ve->crel || ((ve->cuse[h >> 5] >> (h & 31u)) & 1u)) d = memcmp(va + h * 16u, vb + h * 16u, 16);
             if (d || memcmp(va + RSX_MAX_VERTEX_CONSTANTS * 16u, vb + RSX_MAX_VERTEX_CONSTANTS * 16u, 32)) { wlv_bad("joined vertex constants", i, a, b); break; }
-            const char* const fa = P + (u64)a->fcb_slot * VP_FPCB_STRIDE; const char* const fb = P + (u64)b->fcb_slot * VP_FPCB_STRIDE; const u32 nk = a->fp_meta_valid ? (a->fp_const_count < FP_K_SLOTS ? a->fp_const_count : FP_K_SLOTS) : 0;
+            const char* const fa = fcb_cpu(par, a->fcb_slot); const char* const fb = fcb_cpu(par, b->fcb_slot); const u32 nk = a->fp_meta_valid ? (a->fp_const_count < FP_K_SLOTS ? a->fp_const_count : FP_K_SLOTS) : 0;
             if (memcmp(fa, fb, 80u + nk * 16u) || memcmp(fa + 1120, fb + 1120, 16)) { wlv_bad("joined fragment constants", i, a, b); break; }
         }
         i = e; k = f;
@@ -127,12 +127,12 @@ void rsx_wlv_compare(u32 base, u32 bound, const void* st_shown)
         if ((a->ib_stamp == s_frame_no) != (b->ib_stamp == s_frame_no) || (a->ib_stamp == s_frame_no && a->index_count != b->index_count)) { wlv_bad("index count", i, a, b); continue; }
 #undef F
         if (a->vs_idx < 0 || a->vs_idx >= s_d3d.vp_vs_n) continue;
-        const VPVSEntry* const ve = &s_d3d.vp_vs[a->vs_idx]; const char* const V = (const char*)s_d3d.vp_cb_mapped + (u64)par * s_max_draws * VP_CB_STRIDE; const char* const P = (const char*)s_d3d.vp_fpcb_mapped + (u64)par * s_max_draws * VP_FPCB_STRIDE;
-        const char* const va = V + (u64)a->vcb_slot * VP_CB_STRIDE; const char* const vb = V + (u64)b->vcb_slot * VP_CB_STRIDE; int d = 0;
+        const VPVSEntry* const ve = &s_d3d.vp_vs[a->vs_idx];
+        const char* const va = vcb_cpu(par, a->vcb_slot); const char* const vb = vcb_cpu(par, b->vcb_slot); int d = 0;
         for (u32 k = 0; k < RSX_MAX_VERTEX_CONSTANTS && !d; k++) if (!ve->cvalid || ve->crel || ((ve->cuse[k >> 5] >> (k & 31u)) & 1u)) d = memcmp(va + k * 16u, vb + k * 16u, 16);
         if (d) { wlv_bad("vertex constants", i, a, b); continue; }
         if (memcmp(va + RSX_MAX_VERTEX_CONSTANTS * 16u, vb + RSX_MAX_VERTEX_CONSTANTS * 16u, 32)) { wlv_bad("viewport constants", i, a, b); continue; }
-        const char* const fa = P + (u64)a->fcb_slot * VP_FPCB_STRIDE; const char* const fb = P + (u64)b->fcb_slot * VP_FPCB_STRIDE; const u32 nk = a->fp_meta_valid ? (a->fp_const_count < FP_K_SLOTS ? a->fp_const_count : FP_K_SLOTS) : 0;
+        const char* const fa = fcb_cpu(par, a->fcb_slot); const char* const fb = fcb_cpu(par, b->fcb_slot); const u32 nk = a->fp_meta_valid ? (a->fp_const_count < FP_K_SLOTS ? a->fp_const_count : FP_K_SLOTS) : 0;
         if (memcmp(fa, fb, 80u + nk * 16u) || memcmp(fa + 1120, fb + 1120, 16)) wlv_bad("fragment constants", i, a, b);
     }
     /* the vertex jobs of both passes, still in the ring */

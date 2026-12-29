@@ -244,7 +244,7 @@ static void wf_consts_rec(BackendCtx* bc, WfCtx* W, const rsx_state* st, D3D12Dr
     s_vcb_full++;
     s_vcb_slot = slot; s_vcb_frame = s_frame_no; s_vcb_par = s_d3d.vp_parity; s_vcb_vs = W->vsi; s_vcb_ve = ve; s_vcb_hash = W->vsh; memcpy(s_vcb_z, W->zin, sizeof W->zin);
     s_vcb_dq = W->dlq; s_vcb_sh_ok = 0;
-    char* const dst = (char*)s_d3d.vp_cb_mapped + ((u64)s_d3d.vp_parity * s_max_draws + slot) * VP_CB_STRIDE;
+    char* const dst = vcb_cpu(s_d3d.vp_parity, slot);
     for (u32 k = 0; k < W->nrun; k++) wf_wc_copy(dst + (size_t)W->run[k].a * 16u, (const char*)st->vertex_constants[W->run[k].a], (size_t)W->run[k].n * 16u);
     wf_wc_copy(dst + RSX_MAX_VERTEX_CONSTANTS * 16, (const char*)W->epi, 32);
 #ifdef PS3RECOMP_DLSS

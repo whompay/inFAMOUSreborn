@@ -416,6 +416,10 @@ fn cmd_install(s: &Session) -> Result<()> {
         }
     }
 
+    // Everything was finished once and does not match now (an update that stopped before this point, or a damaged
+    // file): steps marked as done made something else, so they all run again.
+    let regen = s.o.regen || (!ready && state.applied);
+
     let py = s.python()?;
     util::heading("Executable");
     let elf = s.eboot(&g, Some(&py))?;
@@ -439,7 +443,7 @@ fn cmd_install(s: &Session) -> Result<()> {
             Vec::new()
         };
         util::heading("Regenerating the game code from your files");
-        let failed = pipeline::run_steps(&s.m, ed, &s.root, &vars, &sha, s.o.regen)?;
+        let failed = pipeline::run_steps(&s.m, ed, &s.root, &vars, &sha, regen)?;
         if !failed.is_empty() {
             util::warn(&format!(
                 "optional steps failed: {} (the matching features stay off)",
@@ -471,6 +475,8 @@ fn cmd_install(s: &Session) -> Result<()> {
     }
     let exe = build(s, ed, &mut vars)?;
     let launcher = write_launcher(s, &vars, &exe, &elf)?;
+    // An update that stopped after its files were in is finished by this as well.
+    let _ = std::fs::remove_file(s.root.join(".installer").join("update.pending"));
     util::heading("Done");
     util::info(&format!("Start the game with: {}", launcher.display()));
     Ok(())
@@ -683,6 +689,15 @@ fn write_update_script(s: &Session) -> Result<()> {
     )
 }
 
+/// A path for a .cmd file: from the file's own folder where possible (then the folder can be moved);
+/// `%` has a meaning there.
+fn cmd_path(root: &Path, p: &Path) -> String {
+    match util::rel_slash(&util::absolute(root), &util::absolute(p)) {
+        Some(r) => format!("%~dp0{}", r.replace('/', "\\").replace('%', "%%")),
+        None => util::path_str(p).replace('%', "%%"),
+    }
+}
+
 fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<PathBuf> {
     write_update_script(s)?;
     // An install made from the repository's own files has the programs in installer/bin only.
@@ -708,8 +723,11 @@ fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<Pa
     let err = vars.expand(s.m.launch_stderr.as_deref().unwrap_or(""))?;
     write_launch_file(s, vars, exe, elf, &cwd, &out, &err)?;
     if cfg!(windows) {
-        let mut t = String::from("@echo off\r\nrem Created by infamous-installer. Re-run the installer to regenerate.\r\nsetlocal\r\n");
-        t.push_str(&format!("cd /d \"{cwd}\"\r\n"));
+        let mut t = String::from("@echo off\r\nrem Created by infamous-installer. Re-run the installer to regenerate.\r\nchcp 65001 >nul\r\nsetlocal\r\n");
+        t.push_str(&format!(
+            "cd /d \"{}\"\r\n",
+            cmd_path(&s.root, Path::new(&cwd))
+        ));
         for (k, v) in &s.m.launch_env {
             t.push_str(&format!("set \"{k}={}\"\r\n", vars.expand(v)?));
         }
@@ -722,8 +740,8 @@ fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<Pa
         }
         t.push_str(&format!(
             "\"{}\" \"{}\"{redir}\r\n",
-            exe.display(),
-            elf.display()
+            cmd_path(&s.root, exe),
+            cmd_path(&s.root, elf)
         ));
         t.push_str("if errorlevel 1 (\r\n  echo The game exited with an error. Logs are in the folder above.\r\n  pause\r\n)\r\n");
         let p = s.root.join(format!("{}.cmd", s.m.launch_name));
@@ -1105,4 +1123,46 @@ fn main() {
         util::prompt("\nPress Enter to close this window.");
     }
     std::process::exit(code);
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unusual_folder_names() {
+        let base = std::env::temp_dir().join(format!("infamous-names-{}", std::process::id()));
+        for n in [
+            "plain",
+            "with space",
+            "R&D",
+            "a^b",
+            "a,b=c;d",
+            "100%",
+            "J\u{e9}r\u{f4}me",
+            "Tom's (x86) & co",
+        ] {
+            let (root, game) = (base.join("i").join(n), base.join("g").join(n));
+            std::fs::create_dir_all(root.join("port")).unwrap();
+            std::fs::create_dir_all(&game).unwrap();
+            std::fs::write(game.join("f.txt"), "x").unwrap();
+            std::fs::write(root.join("port").join("p.txt"), "x").unwrap();
+            pipeline::link_game(&root, "Game", &game).unwrap();
+            assert!(root.join("Game").join("f.txt").is_file(), "link: {n}");
+            // The same way write_launcher makes its file.
+            let t = format!(
+                "@echo off\r\nchcp 65001 >nul\r\ncd /d \"{}\"\r\nif not exist p.txt exit 3\r\nif not exist \"{}\" exit 4\r\nexit 0\r\n",
+                cmd_path(&root, &root.join("port")),
+                cmd_path(&root, &game.join("f.txt"))
+            );
+            std::fs::write(root.join("t.cmd"), t).unwrap();
+            let st = std::process::Command::new(root.join("t.cmd"))
+                .status()
+                .unwrap();
+            assert_eq!(st.code(), Some(0), "cmd file: {n}");
+            pipeline::remove_link(&root.join("Game")).unwrap();
+            assert!(game.join("f.txt").is_file(), "game kept: {n}");
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

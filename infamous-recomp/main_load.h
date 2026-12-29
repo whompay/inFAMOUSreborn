@@ -9,7 +9,7 @@
  * polygon: +4 points, +10 points of 16 bytes. node: normal x, y, distance, s16 behind, s16 in front (>= 0: nodes further on, -1 nothing,
  * else leaf). sink: +4 total size, +8 triangles of 40 (three points, size, instance), +C how many, +14 at most. */
 unsigned g_cut[8];   /* offline test: calls, empty lists, handed back, why: 3 too deep, 4 child 0, 5 one crossing only, 6 too many points */
-namespace {
+PORT_LOCAL_NS {
 struct SpawnCut {
     enum { MAXP = 48, DEEP = 200 };
     struct Poly { int n; __m128 p[MAXP], t[MAXP]; };
@@ -111,7 +111,7 @@ static void both_1E4408(ppu_context* ctx)   /* the original, then the new one ov
  * of the place, else so many places in a row). Kinds: 0 pointer, 1 pointer to a table entry (index and flag 2), 2 the same with the top bit. Places are
  * translated by a sorted list of parts of 1C (0037C310: +4 size, +8 from, +C where it is now). The time goes to waiting for memory
  * all over the area: here places are found 32 at a time and asked for ahead. */
-namespace {
+PORT_LOCAL_NS {
 struct Place {
     uint32_t parts; int n; uint32_t hint;
     uint32_t find(uint32_t v)   /* 0: nowhere. hint: the part of the last one found */

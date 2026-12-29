@@ -60,6 +60,8 @@ static double us_per_tick(void)
 static void entry_stats(void);
 static void spawn_stats(void);
 static bool entry_waiting(void);
+extern "C" unsigned char g_vm_page_bitmap[65536 / 8]; extern "C" volatile long long g_vmpage_marked; extern "C" volatile LONG g_vmpage_faults;
+static unsigned s_sweeps, s_learned; static uint64_t s_unknown;
 extern "C" volatile long long g_vmpage_n, g_vmpage_ns, g_vmpage_max, g_vmpage_seeded, g_vmpage_slow;   /* spu_vm_pagemap.c */
 static uint32_t s_going[16]; static uint64_t s_going_t[16]; static int s_ngoing; static unsigned s_kept, s_dturn, s_dframes; static uint64_t s_dt0, s_dlast; static double s_dmax;
 static void stats(void)
@@ -72,6 +74,7 @@ static void stats(void)
         s_find.n, s_find.n ? s_find.sum / s_find.n : 0, s_find.max, s_find.n ? s_objs / s_find.n : 0, s_find.n ? s_noted / s_find.n : 0, s_hits,
         s_find_old.n, s_find_old.n ? s_find_old.sum / s_find_old.n : 0, s_find_old.max, s_bad, s_checked, s_cuts, s_waits, s_polls);
     if (next) fprintf(stderr, "[VMPAGE] %lld pages asked for, %.1f ms in all, %lld over 0.3 ms, longest %.2f ms; %lld marked along\n", g_vmpage_n, g_vmpage_ns / 1e6, g_vmpage_slow, g_vmpage_max / 1e6, g_vmpage_seeded);
+    if (next) fprintf(stderr, "[VMPAGE] %ld pages committed on first touch, %lld marked at once; searches: Windows asked %u times, %llu objects without an answer, %u pages learned\n", g_vmpage_faults, g_vmpage_marked, s_sweeps, (unsigned long long)s_unknown, s_learned);
     if (next) fprintf(stderr, "[ZONE] deleting: %u frames, longest object %.0f us, %u times a tree left empty, %d being deleted\n", s_dframes, s_dmax, s_kept, s_ngoing);
     entry_stats(); spawn_stats();
     next = t + 30000;
@@ -109,7 +112,28 @@ static bool belongs(Below& under, uint32_t o, uint32_t want)
  * Beyond that the answer is "don't know" and the caller finds it. */
 enum { NO, YES, DONT_KNOW };
 static uint8_t s_ok[65537];   /* guest memory that is committed is never given back, so a 1 stays right */
-static inline bool sane(uint32_t x) { return !(x & 3) && s_ok[x >> 16] & s_ok[(x >> 16) + 1]; }
+static inline bool sane(uint32_t x) { return !(x & 3) && x < 0xFFFF0000u && s_ok[x >> 16] & s_ok[(x + 0x3B) >> 16]; }
+/* New memory shows up in the page map the moment it is committed (spu_vm_pagemap.c): copied from there before every search, 8 KB.
+ * Until 2026-12-27 Windows was asked about all 4 GB again whenever more than 500 objects lay in memory not known yet: 3..5 ms in
+ * the very frame in which a part of the city came in. */
+static void new_pages(void)
+{
+    static uint64_t seen[1024];
+    for (unsigned i = 0; i < 1024; i++) {
+        uint64_t w; memcpy(&w, g_vm_page_bitmap + i * 8, 8);
+        for (uint64_t d = w & ~seen[i]; d; d &= d - 1) s_ok[i * 64 + (unsigned)_tzcnt_u64(d)] = 1;
+        seen[i] = w;
+    }
+}
+/* Offline test: forget some of the known memory, as if it had just come in. */
+void zone_find_forget(uint64_t r, unsigned pct) { if (!pct) return; for (unsigned p = 0; p < 65536; p++) { r = r * 6364136223846793005ull + 1442695040888963407ull; if (s_ok[p] && (r >> 33) % 100 < pct) s_ok[p] = 0; } }
+/* The caller has just followed this object's pointers itself, so all of them lie in memory that is there. */
+static void learn(uint32_t o)
+{
+    const auto ok = [](uint32_t x) { for (uint32_t p : { x >> 16, (x + 0x3B) >> 16 }) if (!s_ok[p]) { s_ok[p] = 1; s_learned++; } };
+    ok(o); for (uint32_t x = g32(o + 0x18); x; x = g32(x + 0x18)) ok(x);
+    if (const uint32_t p = g32(o + 0x1C)) { ok(p); for (uint32_t x = g32(p + 0x18); x; x = g32(x + 0x18)) ok(x); }
+}
 static int note_below(Below& u, uint32_t x, uint32_t want)
 {
     if (!x) return NO;
@@ -190,15 +214,27 @@ static void find_readable(void)
         at = end;
     }
 }
+/* What was in memory before the page map took over: asked once, on a thread of its own at the loader's first turn (loading screen); it was
+ * part of the first search, 8 ms in the middle of play. */
+static volatile LONG s_known;   /* 1 = being asked, 2 = known */
+static DWORD WINAPI survey(void*) { find_readable(); s_sweeps++; s_known = 2; return 0; }
+static void zone_survey(void)
+{
+    if (s_known || InterlockedCompareExchange(&s_known, 1, 0)) return;
+    if (HANDLE h = CreateThread(nullptr, 0, survey, nullptr, 0, nullptr)) CloseHandle(h); else survey(nullptr);
+}
 double g_find_walk;   /* us of the caller alone, all searches */
-void zone_find_stats(char* b, size_t n) { snprintf(b, n, "%u searches x %.0f us, own walk %.0f us, %u objects, %u found, wrong %u of %u", s_find.n, s_find.n ? s_find.sum / s_find.n : 0, s_find.n ? g_find_walk / s_find.n : 0, s_find.n ? s_objs / s_find.n : 0, s_hits, s_bad, s_checked); }
+void zone_find_stats(char* b, size_t n) { snprintf(b, n, "%u searches x %.0f us (max %.0f), own walk %.0f us, %u objects, %u found, wrong %u of %u, Windows asked %u times, %llu without an answer, %u pages learned", s_find.n, s_find.n ? s_find.sum / s_find.n : 0, s_find.max, s_find.n ? g_find_walk / s_find.n : 0, s_find.n ? s_objs / s_find.n : 0, s_hits, s_bad, s_checked, s_sweeps, (unsigned long long)s_unknown, s_learned); }
 static void find_all(uint32_t base, uint32_t want)
 {
-    static std::vector<uint32_t> now; static Below *under = nullptr, *notes; static int started = 0; static size_t unknown = ~(size_t)0;   /* two: a note may say "don't know" */
+    static std::vector<uint32_t> now; static Below *under = nullptr, *notes; static int started = 0; size_t unknown = 0;   /* two: a note may say "don't know" */
     if (!under) { under = new Below(); notes = new Below(); }
     under->walk++;
     if (!started) { started = 1; for (int i = 0; i < HELPERS; i++) if (HANDLE h = CreateThread(nullptr, 0, helper, nullptr, 0, nullptr)) CloseHandle(h); }
-    if (unknown > 500) find_readable();   /* the first time, and when the game has taken more memory */
+    static const bool old_sweep = getenv("ZONE_SWEEP") != nullptr;   /* test: as before */
+    static size_t before = ~(size_t)0; if (old_sweep && before > 500) { find_readable(); s_sweeps++; }
+    if (!old_sweep) { zone_survey(); while (s_known != 2) _mm_pause(); }
+    if (!old_sweep) new_pages();
     const size_t nl = s_last.size();
     s_note.resize(nl); if (s_run.size() < nl / PART + 1) s_run.resize(nl / PART + 1);
     if (nl) {
@@ -211,7 +247,7 @@ static void find_all(uint32_t base, uint32_t want)
     }
     const uint64_t tw = __rdtsc(); struct W { uint64_t t; ~W() { g_find_walk += (double)(__rdtsc() - t) * us_per_tick(); } } wt{ tw };
     const uint32_t* const L = s_last.data(); const Note* const N = s_note.data(); size_t at = 0;
-    s_out.clear(); unknown = 0;
+    s_out.clear();
     /* the new walk is s_last[0 .. pre) followed by `now`; as long as nothing has changed only pre moves */
     now.clear(); size_t pre = 0; bool same = true; size_t kp = ~(size_t)0, ib = 0, ih = 0;
     const auto take = [&](size_t from, size_t to) { if (same && from == pre) pre = to; else { same = false; now.insert(now.end(), L + from, L + to); } };
@@ -226,12 +262,13 @@ static void find_all(uint32_t base, uint32_t want)
             if (k != kp) { kp = k; ib = (size_t)(std::lower_bound(P.brk.begin(), P.brk.end(), (uint32_t)at) - P.brk.begin()); ih = (size_t)(std::lower_bound(P.hit.begin(), P.hit.end(), (uint32_t)at) - P.hit.begin()); }
             while (ib < P.brk.size() && P.brk[ib] < at) ib++;
             const size_t pe = (k + 1) * PART < nl ? (k + 1) * PART : nl, br = ib < P.brk.size() ? P.brk[ib] : pe;   /* the first broken one from here on */
-            if (br == at && N[at].hit == DONT_KNOW) { unknown++; take(at, at + 1); at++; if (belongs(*under, o, want)) s_out.push_back(o); o = g32(o + 0x38); continue; }
+            if (br == at && N[at].hit == DONT_KNOW) { unknown++; take(at, at + 1); at++; if (belongs(*under, o, want)) s_out.push_back(o); if (!old_sweep) learn(o); o = g32(o + 0x38); continue; }
             size_t e = br < pe ? br + 1 : pe; if (br < pe && N[br].hit == DONT_KNOW) e = br;   /* a broken one still counts itself, an unknown one does not */
             while (ih < P.hit.size() && P.hit[ih] < at) ih++;
             while (ih < P.hit.size() && P.hit[ih] < e) s_out.push_back(L[P.hit[ih++]]);
             s_noted += (unsigned)(e - at); take(at, e); at = e; o = N[e - 1].next;
         }
+    before = unknown; s_unknown += unknown;
     if (pre < nl || !now.empty()) { s_last.resize(pre); s_last.insert(s_last.end(), now.begin(), now.end()); }
 }
 static struct { unsigned n, nodes, most; double sum, max; } FL;
@@ -369,7 +406,7 @@ static void scale_limit(ppu_context* ctx)
     static double lo = 9, hi = 0, sum = 0; static unsigned k = 0; const double l = s_share * 3.3333; lo = l < lo ? l : lo; hi = l > hi ? l : hi; sum += l;
     if (++k % 3000 == 0) { fprintf(stderr, "[ZONE] loader's limit over the last 3000 frames: %.2f ms (%.2f to %.2f)\n", sum / 3000, lo, hi); lo = 9; hi = sum = 0; }
 }
-void func_0009D0D8_fast(ppu_context* ctx) { if (s_in_turn) { ctx->gpr[0] = 0; return; } s_turn++; block_log(); tree_watch(); tree_test(); zone_times(ctx); scale_limit(ctx); ctx->gpr[0] = 0; zone_watchdog(ctx);
+void func_0009D0D8_fast(ppu_context* ctx) { if (s_in_turn) { ctx->gpr[0] = 0; return; } s_turn++; zone_survey(); block_log(); tree_watch(); tree_test(); zone_times(ctx); scale_limit(ctx); ctx->gpr[0] = 0; zone_watchdog(ctx);
     const uint64_t lr = ctx->lr; s_in_turn = true; s_turn_t0 = __rdtsc(); func_0009D0D8(ctx); DRAIN_TRAMPOLINE(ctx); s_turn_us = (double)(__rdtsc() - s_turn_t0) * us_per_tick(); s_in_turn = false; ctx->lr = lr; ctx->gpr[0] = 1; }
 /* ---- deleting -----------------------------------------------------------------------------------------------------
  * Bit 2 spread a zone's deletion over 3..5 frames, and those were still the slow frames of a walk through the city
@@ -837,8 +874,27 @@ void func_00248BF0_fast(ppu_context* ctx)
         ctx->gpr[0] = 1; return;
     }
 }
+/* func_00249A30 (the spawner of parked cars and the like, a turn every 0.25 s), right after each try to make one (r3 = made): it went
+ * on until it had all it wanted, 1..3 ms in one frame (9 of the 80 stutters of the train track profile of 2026-12-27). Now, once one is
+ * made and 0.3 ms are used, r25 (how many it wants) is set to what it has, and its next turn is due in the next frame.
+ * Not in a turn that fills everything anew (r18, after loading or a jump): there it may use places in view. */
+extern "C" uint64_t g_car_turn_t0;   /* car_v233.h */
+static struct { unsigned turns, made, cut; double us, max; uint64_t t0; } CP;
+void func_00249A30_pause(ppu_context* ctx)
+{
+    static const bool on = !(getenv("CAR_SPREAD") && *getenv("CAR_SPREAD") == '0');
+    const double u = us_since(g_car_turn_t0);
+    if (CP.t0 != g_car_turn_t0) { CP.t0 = g_car_turn_t0; CP.turns++; }
+    if (!(ctx->gpr[3] & 0xFF)) return;
+    CP.made++; CP.us += u; if (u > CP.max) CP.max = u;
+    const int32_t have = (int32_t)ctx->gpr[24] + 1, want = (int32_t)ctx->gpr[25];
+    if (!on || u < 300 || (ctx->gpr[18] & 0xFF) || have >= want || (int32_t)ctx->gpr[29] >= (int32_t)g32((uint32_t)ctx->gpr[1] + 0x74)) return;
+    vm_write32((uint32_t)ctx->gpr[23] + 0xA8, g32(g32((uint32_t)ctx->gpr[30] - 0x7FA0) + 4));   /* due now = next frame */
+    ctx->gpr[25] = (uint64_t)(int64_t)have; CP.cut++;
+}
 static void spawn_stats(void)
 {
+    if (CP.turns) fprintf(stderr, "[ZONE] parked cars: %u turns, %u made, %.0f us into the turn on average (max %.0f), %u turns continued in the next frame\n", CP.turns, CP.made, CP.made ? CP.us / CP.made : 0, CP.max, CP.cut);
     fprintf(stderr, "[ZONE] spawns: %u scripts (%u over, %u not followed), %u pauses (%u held back), at most %u frames, longest part %.0f us; put off %u, made %u x %.0f us (max %.0f), dropped %u; list search %u x %.0f us (max %.0f), %u nodes (max %u)\n",
         PS.started, PS.done, PS.nofree, PS.pauses, PS.held, PS.fmax, PS.part, PS.later, PS.run, PS.run ? PS.ran / PS.run : 0, PS.one, PS.dropped,
         FL.n, FL.n ? FL.sum / FL.n : 0, FL.max, FL.n ? FL.nodes / FL.n : 0, FL.most);
@@ -907,21 +963,21 @@ static void block_log(void)
     static const bool on = env1("BLOCK_LOG"); if (!on) return;
     static uint64_t t0 = __rdtsc(); const double now = us_since(t0) * 1e-6;
     const uint32_t G = 0x8E4B60, B = g32(G + 0x100), n = g32(G + 0x104), L = g32(G + 0x38), ns = g32(G + 0x3C);
-    if (!B || !L || n > 128 || ns != 8) return;
+    if (!B || !L || n > 128 || ns < 8 || ns > 24) return;
     auto gf = [](uint32_t a) { uint32_t v = g32(a); float f; memcpy(&f, &v, 4); return f; };
     auto shown = [&](uint32_t b) { return g32(G + 12 - b / 32 * 4) >> (b & 31) & 1; };
     const float cx = gf(0x915430), cy = gf(0x915434), cz = gf(0x915438);
-    static uint32_t was[8][2]; static double since[128]; static float sx, sy; static unsigned char miss[128];
+    static uint32_t was[24][2]; static double since[128]; static float sx, sy; static unsigned char miss[128];
     bool ch = false;
-    for (int i = 0; i < 8; i++) { const uint32_t s = g32(L + 4 * i), b = g32(s + 0x28), st = g32(s + 0x18) << 1 | (b < 128 && shown(b)); if (was[i][0] != b || was[i][1] != st) { was[i][0] = b; was[i][1] = st; ch = true; } }
+    for (int i = 0; i < (int)ns; i++) { const uint32_t s = g32(L + 4 * i), b = g32(s + 0x28), st = g32(s + 0x18) << 1 | (b < 128 && shown(b)); if (was[i][0] != b || was[i][1] != st) { was[i][0] = b; was[i][1] = st; ch = true; } }
     float d[128]; int ord[128]; for (uint32_t b = 0; b < n; b++) { d[b] = hypotf(gf(B + 64 * b) - cx, gf(B + 64 * b + 4) - cy); ord[b] = (int)b; }
     std::sort(ord, ord + n, [&](int a, int b) { return d[a] < d[b]; });
     if (ch) {
         fprintf(stderr, "[BLOCK] %.2f at %.0f %.0f %.0f:", now, cx, cy, cz);
-        for (int i = 0; i < 8; i++) { const uint32_t s = g32(L + 4 * i), b = g32(s + 0x28); fprintf(stderr, " %d%s%s/%.0f", (int)b, was[i][1] >> 1 == 2 ? "" : was[i][1] >> 1 == 3 ? "~" : was[i][1] >> 1 == 4 ? "+" : "?", was[i][1] & 1 ? "" : "!", b < n ? d[b] : -1.f); }
-        fprintf(stderr, " | nearest"); for (int i = 0; i < 9 && i < (int)n; i++) fprintf(stderr, " %d", ord[i]); fprintf(stderr, "\n");
+        for (int i = 0; i < (int)ns; i++) { const uint32_t s = g32(L + 4 * i), b = g32(s + 0x28); fprintf(stderr, " %d%s%s/%.0f", (int)b, was[i][1] >> 1 == 2 ? "" : was[i][1] >> 1 == 3 ? "~" : was[i][1] >> 1 == 4 ? "+" : "?", was[i][1] & 1 ? "" : "!", b < n ? d[b] : -1.f); }
+        fprintf(stderr, " | nearest"); for (int i = 0; i < (int)ns + 1 && i < (int)n; i++) fprintf(stderr, " %d", ord[i]); fprintf(stderr, "\n");
     }
-    for (int i = 0; i < (int)n; i++) { const int b = ord[i]; const bool m = i < 7 && !shown(b);
+    for (int i = 0; i < (int)n; i++) { const int b = ord[i]; const bool m = i < (int)ns - 1 && !shown(b);
         if (m && !miss[b]) { miss[b] = 1; since[b] = now; sx = cx; sy = cy; }
         else if (!m && miss[b]) { miss[b] = 0; fprintf(stderr, "[BLOCK] %.2f block %d %s after %.2f s (now %.0f away, rank %d)\n", now, b, shown(b) ? "shown" : "no longer near", now - since[b], d[b], i + 1); } }
 }

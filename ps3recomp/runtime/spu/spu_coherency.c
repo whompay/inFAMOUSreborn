@@ -44,7 +44,7 @@ extern "C" {
 #define LL_STRIPES 64
 /* v100: + owner (host thread id of the holder, one store per acquire into the line we already own)
  * for the long-wait report below. Still one 64-byte line per stripe. */
-typedef struct { volatile long v; volatile unsigned long owner; char pad[56]; } LLStripe;
+typedef struct { volatile long v; volatile unsigned long owner; volatile long asleep; char pad[52]; } LLStripe;   /* asleep: LL_PARK, threads in ll_park */
 static LLStripe g_ll[LL_STRIPES];
 static int g_ll_n = -1;
 static inline int ll_count(void)
@@ -64,6 +64,7 @@ static inline unsigned ll_idx(uint32_t ea) { return (ll_count() == 1) ? 0u : ((e
 static long long ll_qpc(void) { LARGE_INTEGER q; QueryPerformanceCounter(&q); return q.QuadPart; }
 static long long ll_qpf(void) { static long long f; if (!f) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); f = q.QuadPart; } return f; }
 static int ll_sleep_ms(void) { static int v = -1; if (v < 0) { const char* e = getenv("SPU_LL_SLEEP_MS"); v = e ? atoi(e) : 4; if (v < 0) v = 0; } return v; }
+static void ll_report(volatile long* l, long long us, int* reported);
 static void ll_slow_round(volatile long* l, long long* t0, unsigned* rounds, int* reported)
 {
     long long now = ll_qpc();
@@ -74,6 +75,10 @@ static void ll_slow_round(volatile long* l, long long* t0, unsigned* rounds, int
     ++*rounds;
     if (sl > 0 && us >= (long long)sl * 1000LL && (*rounds & 3u) == 0) Sleep(1);
     else SwitchToThread();
+    ll_report(l, us, reported);
+}
+static void ll_report(volatile long* l, long long us, int* reported)
+{
     /* report at 50 ms, 250 ms and 1 s of waiting (levels 1..3), never while holding this stripe */
     { int lvl = us >= 1000000 ? 3 : us >= 250000 ? 2 : us >= 50000 ? 1 : 0;
       if (lvl > *reported) {
@@ -87,20 +92,60 @@ static void ll_slow_round(volatile long* l, long long* t0, unsigned* rounds, int
         }
       } }
 }
-/* Test-and-test-and-set: spin on a plain read (no cache-line ping-pong) with a
- * pause, and yield after a long wait. */
+/* LL_PARK (default 1; 0 = as before 2026-12-27; LIVE_AB sw:128 = off): when Windows takes the CPU away from the thread that holds a stripe,
+ * the waiters used to keep their CPUs (SwitchToThread only yields to a thread ready on the same one), so the holder got none back
+ * until they began to sleep after SPU_LL_SLEEP_MS = 4 ms. On the SPURS instance's line that stopped every lane, and the main thread with
+ * them, for 2 to 5.5 ms, some 25 times a minute over 1 ms. Now a waiter sleeps on the stripe after LL_SPIN pauses (default 1024, ~15 us; the
+ * stripes are held well under 1 us) and the unlock wakes it: its CPU is free for the holder at once.
+ * No lost wake-up: a waiter counts itself in `asleep` before it looks at the lock again, an unlock frees the lock before it looks at
+ * `asleep`. (coh_quick unlocks with a plain store, so there the look may come first by some ns; the 1 ms limit covers that.) */
+#include "../../include/ps3emu/ps3_lab.h"
+#pragma comment(lib, "synchronization.lib")
+volatile long long g_ll_parks, g_ll_park_max, g_ll_long[6];   /* waits past the spin, the longest (us), how many over 0.25 / 1 / 3 ms; 3..5: the same with LL_PARK off */
+static int g_ll_spin = -1;
+static __attribute__((noinline, cold)) void ll_init(void)
+{
+    const char* e = getenv("LL_SPIN"); const char* p = getenv("LL_PARK"); int v = e ? atoi(e) : 1024;
+    if (v < 16) v = 16;
+    g_ll_spin = p && *p == '0' ? 0 : v;
+}
+static __attribute__((noinline)) void ll_park(volatile long* l)   /* returns with the stripe held */
+{
+    LLStripe* const s = (LLStripe*)(void*)l;
+    const long long t0 = ll_qpc(); unsigned rounds = 0; long long t1 = 0; int reported = 0; long held = 1;
+    const int park = g_ll_spin && !(g_lab_sw & 128);
+    if (park) {
+        _InterlockedIncrement(&s->asleep);
+        while (_InterlockedExchange(l, 1)) {
+            WaitOnAddress(l, &held, sizeof held, 1);
+            if ((++rounds & 31u) == 0) ll_report(l, (ll_qpc() - t0) * 1000000LL / ll_qpf(), &reported);
+        }
+        _InterlockedDecrement(&s->asleep);
+    } else {
+        unsigned spins = 0;
+        ll_slow_round(l, &t1, &rounds, &reported);
+        while (_InterlockedExchange(l, 1)) do { _mm_pause(); if (++spins >= 4096) { spins = 0; ll_slow_round(l, &t1, &rounds, &reported); } } while (*l);
+    }
+    const long long us = (ll_qpc() - t0) * 1000000LL / ll_qpf();
+    _InterlockedIncrement64(&g_ll_parks); if (us > g_ll_park_max) g_ll_park_max = us;
+    if (us > 250) { volatile long long* const g = &g_ll_long[park ? 0 : 3]; _InterlockedIncrement64(&g[0]); if (us > 1000) _InterlockedIncrement64(&g[1]); if (us > 3000) _InterlockedIncrement64(&g[2]); }
+}
+static __attribute__((noinline)) void ll_wake(volatile long* l) { WakeByAddressSingle((void*)l); }
+/* Test-and-test-and-set: spin on a plain read (no cache-line ping-pong) with a pause, sleep after a long wait. */
 static inline void ll_acq(volatile long* l)
 {
-    unsigned spins = 0, rounds = 0; long long t0 = 0; int reported = 0;
-    while (_InterlockedExchange(l, 1)) {
-        do {
-            _mm_pause();
-            if (++spins >= 4096) { spins = 0; ll_slow_round(l, &t0, &rounds, &reported); }
-        } while (*l);
+    if (_InterlockedExchange(l, 1)) {
+        if (g_ll_spin < 0) ll_init();
+        const int n = g_ll_spin && !(g_lab_sw & 128) ? g_ll_spin : 4096;
+        for (int k = 0; ; ) {
+            do { _mm_pause(); } while (++k < n && *l);
+            if (k >= n) { ll_park(l); break; }
+            if (!_InterlockedExchange(l, 1)) break;
+        }
     }
     ((LLStripe*)(void*)l)->owner = __readgsdword(0x48);   /* GetCurrentThreadId, without the call (TEB, x64) */
 }
-static inline void ll_rel(volatile long* l) { _InterlockedExchange(l, 0); }
+static inline void ll_rel(volatile long* l) { _InterlockedExchange(l, 0); if (__builtin_expect(((LLStripe*)(void*)l)->asleep != 0, 0)) ll_wake(l); }
 /* spurs_policy.c, STALL_WATCH: who holds a stripe right now */
 unsigned long spu_ll_holders(unsigned long* tid, int max)
 {
@@ -543,6 +588,7 @@ void texsf_note(uint32_t ea, uint32_t n)
 volatile int g_coh_quick = 1;
 /* the rare parts, out of line: a held lock, a reservation somewhere, an old page stamp */
 static __attribute__((noinline, preserve_most)) void coh_quick_wait(volatile long* l) { ll_acq(l); }
+static __attribute__((noinline, preserve_most)) void coh_quick_wake(volatile long* l) { ll_wake(l); }
 static __attribute__((noinline, preserve_most)) void coh_quick_notify(uint32_t a) { spu_coh_notify_write(a); }
 static __attribute__((noinline, preserve_most)) void coh_quick_note(uint32_t a, uint32_t n) { texsf_note(a, n); }
 static inline __attribute__((always_inline)) void coh_quick(uint32_t a, const void* src, uint32_t n)
@@ -555,6 +601,7 @@ static inline __attribute__((always_inline)) void coh_quick(uint32_t a, const vo
     /* unlock: on x86 a plain store is a release. The full barrier the old unlock gave is not promised by the PPU either
      * (it needs its own sync), and everything that looks at the line does so under this lock. */
     __atomic_store_n(l, 0, __ATOMIC_RELEASE);
+    if (__builtin_expect(((LLStripe*)(void*)l)->asleep != 0, 0)) coh_quick_wake(l);   /* LL_PARK */
     if (g_v243a_stflag[a >> 7] & 2u) {
         uint32_t* const pg = g_texsf_pg;
         if (pg && __atomic_load_n(&pg[a >> 12], __ATOMIC_RELAXED) < g_texsf_stamp) coh_quick_note(a, n);

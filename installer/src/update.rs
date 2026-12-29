@@ -497,6 +497,15 @@ pub fn record_installed(root: &Path, files: &[String]) -> Result<()> {
     save_state(root, &commit, &all)
 }
 
+/// The files this folder should have, and whether an update from GitHub was the last to write them.
+pub fn installed_files(root: &Path) -> (Vec<String>, bool) {
+    let st = UpdateState::load(root);
+    let github = st
+        .commit
+        .is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
+    (st.files, github)
+}
+
 fn save_state(root: &Path, commit: &str, files: &[String]) -> Result<()> {
     let mut s = format!("# Written by `infamous-installer update`.\ncommit {commit}\n");
     for f in files {
@@ -999,9 +1008,9 @@ mod manifest_tests {
             .build_configure
             .iter()
             .any(|arg| arg.starts_with("-DPORT_PGO_PROFILE=")
-                && arg.ends_with("pgo/performance-r18.profdata")));
+                && arg.ends_with("pgo/performance-r19.profdata")));
         assert!(
-            crate::util::any_match(&m.export_keep, "installer/pgo/performance-r18.profdata"),
+            crate::util::any_match(&m.export_keep, "installer/pgo/performance-r19.profdata"),
             "PGO profile must be published"
         );
     }

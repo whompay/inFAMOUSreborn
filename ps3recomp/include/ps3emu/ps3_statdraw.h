@@ -21,14 +21,17 @@
 extern "C" {
 #endif
 #define SD_AREA_END 0x49D00000u
+/* the loaded area, or a city block in our own memory (main_blocks.h: from 0x70000000, 128 MB at most) */
+#define SD_IN_AREA(a) ((uint32_t)(a) < SD_AREA_END || (uint32_t)(a) - 0x70000000u < 0x08000000u)
 #define SD_LIST 0x5D0A0000u
 #define SD_HINT 0x5D0B0000u
 #define SD_HINT_WORDS 6u
 #define SD_HEAD_WORDS 21u
 #define SD_LIST_MAX 1024u
 #define SD_PULL 0x80000000u
-#define SD_SLOTS 65536u          /* power of two */
-#define SD_ENTS 40000u
+#define SD_SLOTS 524288u         /* power of two; sd_home */
+#define SD_ENTS 262144u          /* alive at the same time; a full turn on a roof at 3x distances with 16 blocks: ~45,000. Dead ones are used again */
+#define SD_TOMB 1u               /* a slot given back: lookups go on past it, new records may take it */
 typedef struct { volatile uint32_t rec, idx; uint32_t tri; uint8_t q7, q13; uint16_t asked; } SdSlot;   /* idx: the entry, 0 = none (asked: when a hint went out), SD_NEVER */
 #define SD_NEVER 0xFFFFFFFFu
 typedef struct {
@@ -44,7 +47,7 @@ extern volatile int g_sd_on;                    /* the writer makes lists */
 extern volatile int g_sd_trace;                 /* SD_TRACE=<file>, tests: what differs and what goes, with the frame */
 void sd_trace(const char* fmt, ...);
 extern volatile uint32_t g_sd_tick;             /* render frames, for asking again */
-static inline uint32_t sd_home(uint32_t rec) { return (rec >> 4) * 2654435761u >> 16; }
+static inline uint32_t sd_home(uint32_t rec) { return (rec >> 4) * 2654435761u >> 13; }
 static inline SdSlot* sd_find(uint32_t rec)     /* the record's slot or NULL */
 {
     for (uint32_t h = sd_home(rec), k = 0; k < 64; k++, h = (h + 1) & (SD_SLOTS - 1u)) {
@@ -58,9 +61,17 @@ static inline SdSlot* sd_find(uint32_t rec)     /* the record's slot or NULL */
 static inline int sd_ask(uint32_t rec, SdSlot* s)
 {
     const uint16_t now = (uint16_t)(g_sd_tick | 1u);
-    if (!s) for (uint32_t h = sd_home(rec), k = 0; k < 64; k++, h = (h + 1) & (SD_SLOTS - 1u)) {
-        uint32_t z = 0;
-        if (g_sd_slot[h].rec == rec || __atomic_compare_exchange_n(&g_sd_slot[h].rec, &z, rec, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || z == rec) { s = &g_sd_slot[h]; break; }
+    if (!s) {
+        uint32_t tomb = ~0u, z;
+        for (uint32_t h = sd_home(rec), k = 0; k < 64; k++, h = (h + 1) & (SD_SLOTS - 1u)) {
+            const uint32_t r = g_sd_slot[h].rec;
+            if (r == rec) { s = &g_sd_slot[h]; break; }
+            if (r == SD_TOMB) { if (tomb == ~0u) tomb = h; continue; }
+            if (r) continue;
+            if (tomb != ~0u) break;
+            z = 0; if (__atomic_compare_exchange_n(&g_sd_slot[h].rec, &z, rec, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || z == rec) { s = &g_sd_slot[h]; break; }
+        }
+        z = SD_TOMB; if (!s && tomb != ~0u && (__atomic_compare_exchange_n(&g_sd_slot[tomb].rec, &z, rec, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || z == rec)) s = &g_sd_slot[tomb];
     }
     if (!s || s->idx) return 0;
     if (s->asked && (uint16_t)(now - s->asked) < 200u) return 0;
@@ -124,8 +135,8 @@ SD_INL void sd_mvp(const SdView* v, const float* m, int pull, __m128* o)
 #define PD_HEAD_MIN 15u
 #define PD_ITEM_WORDS 5u
 #define PD_LIST_MAX 96u
-#define PD_SLOTS 131072u
-#define PD_ENTS 60000u
+#define PD_SLOTS 524288u         /* pd_home */
+#define PD_ENTS 262144u
 /* byte offsets behind the first word */
 enum { PDH_REG = 0, PDH_FLAGS = 18, PDH_Q = 20, PDH_EYE = 40, PDH_VAR = 56 };   /* registers: 9 half words, 0xFFFF = none */
 enum { PDR_WORLD, PDR_MVP, PDR_INV, PDR_EYE, PDR_LIGHT, PDR_SET, PDR_TINT, PDR_B2, PDR_B1, PDR_N };
@@ -153,15 +164,19 @@ extern PdSlot g_pd_slot[PD_SLOTS]; extern PdEnt g_pd_ent[PD_ENTS]; extern uint8_
 /* from the draw job's code (pd.h): the constants of one item -- registers, rows each, values one after the other; returns the blocks */
 extern uint32_t (*volatile g_pd_rows)(const PdHead* head, const PdEnt* e, const uint8_t* item, uint16_t* reg, uint16_t* rows, float (*out)[4]);
 extern void (*volatile g_pd_fix)(PdEnt* e);     /* raw, k from m */
-static inline uint32_t pd_home(uint32_t key) { return (key * 2654435761u) >> 15; }
+static inline uint32_t pd_home(uint32_t key) { return (key * 2654435761u) >> 13; }
 static inline PdSlot* pd_find(uint32_t key, int add)
 {
+    uint32_t tomb = ~0u, z;
     for (uint32_t h = pd_home(key), k = 0; k < 64; k++, h = (h + 1) & (PD_SLOTS - 1u)) {
-        const uint32_t r = g_pd_slot[h].key; uint32_t z = 0;
+        const uint32_t r = g_pd_slot[h].key;
         if (r == key) return &g_pd_slot[h];
+        if (r == SD_TOMB) { if (tomb == ~0u) tomb = h; continue; }
         if (!r) { if (!add) return 0;
-            if (__atomic_compare_exchange_n(&g_pd_slot[h].key, &z, key, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || z == key) return &g_pd_slot[h]; }
+            if (tomb != ~0u) break;
+            z = 0; if (__atomic_compare_exchange_n(&g_pd_slot[h].key, &z, key, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || z == key) return &g_pd_slot[h]; }
     }
+    z = SD_TOMB; if (add && tomb != ~0u && (__atomic_compare_exchange_n(&g_pd_slot[tomb].key, &z, key, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) || z == key)) return &g_pd_slot[tomb];
     return 0;
 }
 

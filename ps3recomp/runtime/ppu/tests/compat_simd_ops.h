@@ -36,7 +36,7 @@ OX(ex0, _mm256_extractf128_ps(F(0), 0)) OX(ex1, _mm256_extractf128_ps(F(0), 1)) 
 OI(ie, _mm256_insert_epi32(I(0), (int)in[1][0], 7)) OF(p20, _mm256_permute2f128_ps(F(0), F(1), 0x20)) OF(p31, _mm256_permute2f128_ps(F(0), F(1), 0x31)) OF(p83, _mm256_permute2f128_ps(F(0), F(1), 0x83))
 OI(pv, _mm256_permutevar8x32_epi32(I(0), I(1))) OF(pvf, _mm256_permutevar8x32_ps(F(0), I(1))) OF(pvp, _mm256_permutevar_ps(F(0), I(1)))
 OF(bv, _mm256_blendv_ps(F(0), F(1), F(2))) OI(bvi, _mm256_blendv_epi8(I(0), I(1), I(2)))
-OF(ga, _mm256_i32gather_ps((const float*)in[0], _mm256_and_si256(I(1), _mm256_set1_epi32(15)), 4)) OI(gai, _mm256_i32gather_epi32((const int*)in[0], _mm256_and_si256(I(1), _mm256_set1_epi32(7)), 8))
+OF(ga, _mm256_i32gather_ps((const float*)in[0], _mm256_and_si256(I(1), _mm256_set1_epi32(15)), 4)) OF(gm, _mm256_mask_i32gather_ps(F(2), (const float*)in[0], _mm256_and_si256(I(1), _mm256_set1_epi32(15)), F(1), 4)) OF(pd, _mm256_castpd_ps(_mm256_permute4x64_pd(_mm256_castps_pd(F(0)), 0xD8))) OI(gai, _mm256_i32gather_epi32((const int*)in[0], _mm256_and_si256(I(1), _mm256_set1_epi32(7)), 8))
 OF(ceq, _mm256_cmp_ps(F(0), F(3), _CMP_EQ_OQ)) OF(clt, _mm256_cmp_ps(F(0), F(1), _CMP_LT_OQ)) OF(cle, _mm256_cmp_ps(F(0), F(3), _CMP_LE_OQ)) OF(cgt, _mm256_cmp_ps(F(0), F(1), _CMP_GT_OQ)) OF(cge, _mm256_cmp_ps(F(0), F(3), _CMP_GE_OQ)) OF(cngt, _mm256_cmp_ps(F(0), F(1), _CMP_NGT_UQ))
 OD(cgd, _mm256_cmp_pd(D(0), D(1), _CMP_GT_OQ)) OD(cld, _mm256_cmp_pd(D(0), D(1), _CMP_LT_OQ))
 ON(mm, _mm256_movemask_ps(F(0))) ON(mm8, _mm256_movemask_epi8(I(0))) ON(tz, _mm256_testz_si256(I(0), I(4))) ON(tz2, _mm256_testz_si256(I(4), I(5)))
@@ -49,5 +49,5 @@ const struct op { const char* n; void (*f)(const unsigned (*)[8], void*); } TABL
  T(fmadd4), T(fmsub4), T(fnmadd4), T(fmadd1), T(fmsub1), T(fnmadd1), T(fmadd8), T(fmsub8), T(fnmadd8), T(add), T(sub), T(mul), T(dv), T(mn), T(mx), T(an), T(orr), T(xo), T(ann), T(ul), T(uh), T(had), T(sq),
  T(addd), T(subd), T(muld), T(mnd), T(mxd), T(andd), T(xord), T(ai), T(oi), T(xi), T(ani), T(add32), T(sub32), T(mul32), T(gt32), T(eq32), T(mn32), T(mx32), T(mnu), T(mxu), T(ul32), T(uh32), T(ul64), T(uh64), T(sh8),
  T(sr), T(sl), T(sa), T(sr16), T(sl16), T(srn), T(s1), T(s1i), T(s1h), T(s1b), T(s1q), T(sr32), T(srf), T(sm), T(sre), T(bc), T(bs), T(bss), T(shu), T(per), T(sh32), T(ble), T(ex0), T(ex1), T(ei1), T(in0), T(in1), T(ii1), T(ie),
- T(p20), T(p31), T(p83), T(pv), T(pvf), T(pvp), T(bv), T(bvi), T(ga), T(gai), T(ceq), T(clt), T(cle), T(cgt), T(cge), T(cngt), T(cgd), T(cld), T(mm), T(mm8), T(tz), T(tz2), T(cif), T(cfi), T(cfr), T(cpd), T(cps), T(cid), T(cdi),
+ T(p20), T(p31), T(p83), T(pv), T(pvf), T(pvp), T(bv), T(bvi), T(ga), T(gm), T(pd), T(gai), T(ceq), T(clt), T(cle), T(cgt), T(cge), T(cngt), T(cgd), T(cld), T(mm), T(mm8), T(tz), T(tz2), T(cif), T(cfi), T(cfr), T(cpd), T(cps), T(cid), T(cdi),
  T(c8), T(c16), T(slv), T(srv), T(slv4), T(srv4), T(sav4), T(slvw), T(t32), T(t64), T(css), { 0, 0 } };

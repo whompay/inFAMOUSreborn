@@ -5,7 +5,7 @@
  * r3 the piece A, r4 a skin or 0 (with one: the original), r5 the draw B, r6 the frame's settings C, r7 further command buffers. Calls that do not fit the usual case go to the original before anything is written. */
 void func_003E0400(ppu_context*); void func_003AA4C0(ppu_context*); void func_0041F4D0(ppu_context*); void func_0041F640(ppu_context*);
 void func_0041B840(ppu_context*); void func_0041B700(ppu_context*); void func_0041BEF0(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline uint32_t dr16(uint32_t a) { uint16_t v; memcpy(&v, vm_base + a, 2); return _byteswap_ushort(v); }
 inline uint32_t dr8(uint32_t a) { return vm_base[a]; }
 /* the job's command list and what is brought in before it runs: pieces land one after the other from 0x100, each at the same place within 128 bytes as in memory */

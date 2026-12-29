@@ -5,7 +5,7 @@
 void func_000CF3C0(ppu_context*); void func_00372EF0(ppu_context*); void func_000CEF88(ppu_context*); void func_00387640(ppu_context*); void func_00487BF8(ppu_context*);
 void func_00487530(ppu_context*); void func_0035C4D0(ppu_context*); void func_0037DC80(ppu_context*); void func_0035E5D8(ppu_context*); void func_0035DBC0(ppu_context*);
 static void n_369118(ppu_context*); static void n_0CEF88(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 /* ---- the solver. World L: +4 nodes, +8 the nodes (0x2C each), lists {first, last} at +C active, +14 held at the low end, +1C at the high end, +24 waiting, +2C given up;
  * +34 how many active, +38 room left, +3C rows built, +40 most rows, +54 contacts (0x60 each).
  * Node: +0 flag, +4 key, +8 low, +C high, +10 force, +14 speed, +18 change, +1C its row, +24 next, +28 previous. */
@@ -139,7 +139,7 @@ static void n_0CF3C0(ppu_context* ctx)
     ctx->gpr[1] = sp; ctx->lr = lr;
 }
 
-namespace {
+PORT_LOCAL_NS {
 inline __m128 yz(__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 0, 2, 1)); }
 template <int I> inline __m128 sp4(__m128 v) { return _mm_shuffle_ps(v, v, I * 0x55); }
 inline __m128 ma(__m128 a, __m128 c, __m128 b) { return _mm_add_ps(_mm_mul_ps(a, c), b); }
@@ -201,7 +201,7 @@ static void n_369698(ppu_context* ctx)
     }
 }
 
-namespace {
+PORT_LOCAL_NS {
 /* ---- 000CEF88: a contact's row, "a push here changes the speed at every contact by this much".
  * Contact row (0x60): two sides of 0x20 (+0 speed change, +10 spin change of that body), +40 direction, +50 the contact, +54 speed change per contact. */
 inline __m128 no_w(__m128 v) { return _mm_blend_ps(v, _mm_setzero_ps(), 8); }
@@ -276,7 +276,7 @@ static void n_0CEF88(ppu_context* ctx)
     sol_row(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5], nullptr); ctx->gpr[1] = sp; ctx->lr = lr;
 }
 
-namespace {
+PORT_LOCAL_NS {
 /* ---- contacts. 0035C0F8 fills one (0xE0 bytes): two sides of 0x50 (+0 part, +4 its body's number, +8 owner, +C object, +10 the point, +20 in the part's own space, +30 speed there, +40 what was hit) */
 struct NewContact { uint32_t kind, a, b, type, fa[2], fb[2]; float dist; __m128 at, plane; };
 inline uint32_t surf(uint32_t part, uint32_t idx)   /* 00200EA8 */
@@ -368,7 +368,7 @@ static void n_35E5D8(ppu_context* ctx)
 }
 /* ---- 0035DBC0: parts r4 and r5 cut each other. r8: places {corners of r4 inside r5, edge stretches}; for each, over the groups of faces of r5 that met there, the face that
  * needs the shortest way out gives the direction, and every corner and stretch behind it becomes a contact (list r9). r6: the groups. */
-namespace {
+PORT_LOCAL_NS {
 struct CutSet { std::vector<float> x, y, z; std::vector<__m128> p; std::vector<uint32_t> id; };
 uint32_t face_group(uint32_t T, uint32_t face)   /* 0035AB70: its entry, made if there is none */
 {

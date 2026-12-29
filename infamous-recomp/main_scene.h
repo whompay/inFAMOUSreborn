@@ -6,7 +6,7 @@
 void func_00114F60(ppu_context*); void func_0014C6F0(ppu_context*); void func_000B0880(ppu_context*); void func_00332570(ppu_context*); void func_00362410(ppu_context*);
 void func_00324160(ppu_context*); void func_0014C340(ppu_context*); void func_0014BD70(ppu_context*); void func_00337878(ppu_context*); void func_00337030(ppu_context*);
 extern "C" int car_v233_off(void);   /* car_v233.h: none of its options is on */
-namespace {
+PORT_LOCAL_NS {
 inline float sc_len(float d)   /* square root as the game takes it: an estimate and one step */
 {
     if (!(d > 1.17549435e-38f)) return 0.0f;

@@ -5,7 +5,7 @@
 void func_002AF2F8(ppu_context*); void func_003305E0(ppu_context*); void func_002BA8B0(ppu_context*); void func_0041AA70(ppu_context*); void func_0011F230(ppu_context*);
 void func_002AA530(ppu_context*); void func_0026D120(ppu_context*); void func_002B70F8(ppu_context*); void func_002B6CF8(ppu_context*); void func_002B6D98(ppu_context*); void func_002BA6F8(ppu_context*);
 void func_0004F3E8(ppu_context*); void func_00387640(ppu_context*); void func_001F2AC0(ppu_context*); void func_004BF510(ppu_context*); void func_00362588(ppu_context*); void func_00362820(ppu_context*); void func_00361CE8(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline void ls_v(ppu_context* c, int i, __m128 v) { _mm_storeu_si128((__m128i*)&c->vr[i], _mm_shuffle_epi8(_mm_castps_si128(v), bsw())); }
 inline uint32_t ls_near(uint32_t q, __m128 c)   /* from q on, the first whose sphere (+80) touches the sphere c */
 {

@@ -276,6 +276,10 @@ static void gfx_res_apply(void)
 static __declspec(noinline) void gfxset_tick(void)
 {
     shadow_dist_tick(); shadow_cull_tick();
+#ifdef PS3RECOMP_DLSS
+    if (s_present_this_frame && s_d3d.device && (rsx_dlss_watch_due() || (s_dlss_hk >= 0 && s_dlss_hk != rsx_dlss_hooks_on()))) {   /* Skip Covered Scenery without an upscaler */
+        rf_wait_idle(); if (rsx_dlss_watch_due()) rsx_dlss_watch_set(); s_dlss_hk = rsx_dlss_hooks_on(); s_om_state = -1; }
+#endif
     LONG p = s_gs_pend;
     if (!p || !s_present_this_frame || !s_d3d.device) return;
     if ((p & GS_RES) && GetTickCount64() - s_gs_res_ms < GS_WAIT_MS) p &= ~GS_RES;

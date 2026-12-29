@@ -3,6 +3,13 @@
 #ifndef _ENABLE_EXTENDED_ALIGNED_STORAGE
 #define _ENABLE_EXTENDED_ALIGNED_STORAGE   /* VS2022 library: std::stable_sort on 16-byte aligned elements */
 #endif
+/* The blocks for this file only. In the installer's build (PORT_PGO_BASENAMES) they have a name: without one, the names of their functions
+ * contain a number made of the folder, and the compiler profile fitted those of no other PC. */
+#ifdef PORT_PGO_NAMES
+#define PORT_LOCAL_NS inline namespace main_native_l
+#else
+#define PORT_LOCAL_NS namespace
+#endif
 #include "ps3emu/region_addr.h"
 #include "ppu_native.h"
 #include "ps3emu/ps3_lab.h"
@@ -17,7 +24,7 @@
 
 /* ---- 00369118: line v2 -> v3 against a plane tree; writes the solid stretches found (0x70 bytes each) to r10, at most r9, returns how many.
  * tree r3: +0 planes (4 floats), +8 nodes (u16 plane, s16 child behind it, s16 child in front; below 0 = leaf), +18 s16 root. Nodes end at r4. */
-namespace {
+PORT_LOCAL_NS {
 struct Seg { uint32_t node; float t; uint32_t pp; uint8_t solid; __m128i plane; };
 inline uint32_t rd32(uint32_t a) { uint32_t v; memcpy(&v, vm_base + a, 4); return _byteswap_ulong(v); }
 inline int rd16(uint32_t a) { uint16_t v; memcpy(&v, vm_base + a, 2); return (int16_t)_byteswap_ushort(v); }
@@ -70,7 +77,7 @@ static void n_369118(ppu_context* ctx)
 /* ---- 00385F48: the point of the segment v3 -> v4 nearest to v2, seen from above (z left out; a closed form with an estimate refined once).
  * r9: the point (its z and w are those of v3), r10: where on the segment (0..1), word at r1 + 74: the distance; each may be 0 = not wanted.
  * ---- 001E1B78: the same over all the edges of a mesh r3 (poly lists; matrix at r3 + B0): r7 the nearest point, r8 the list it is on. */
-namespace {
+PORT_LOCAL_NS {
 struct NearK { __m128 eps, one, half; };   /* constants of the original, from the game's memory */
 inline float rdf(uint32_t a) { const uint32_t u = rd32(a); float f; memcpy(&f, &u, 4); return f; }
 /* per lane: one segment. Same steps in the same order as the original. */
@@ -147,7 +154,7 @@ static void n_1E1B78(ppu_context* ctx)
  * r9: the point, r10: where on the segment (0..1), word at r1 + 74: the distance; each may be 0 = not wanted.
  * ---- 000D12C0: the same along a line of points r3 (+0 the points, 16 bytes each, +4 how many): v2 = the nearest point
  * on any of its segments (0 if under 2 points). 8 ms per frame when a shockwave hits railings (2026-12-20 profile). */
-namespace {
+PORT_LOCAL_NS {
 struct Near3 { __m128 one, half; float eps; bool flat; };   /* flat: all four lanes of "one" alike (then 4 segments per step) */
 inline Near3 near3_k(const ppu_context* ctx)
 {
@@ -231,7 +238,7 @@ void func_00369B30(ppu_context* ctx);
 /* ---- 00369B30: which part of a solid's plane tree r3 lies within a sphere: copies the nodes whose planes cut it to another tree.
  * r4: +0 the other tree (+8 nodes, +C count, +14 room), +4 end of r3's nodes, +10 sphere, +20 matrix of the solid; r5 node. Returns 0 or 1 = wholly in
  * front or behind, 2 = nodes written (or 1: no room). The planes are the original's: rotated, moved, made unit length with one refining step. */
-namespace {
+PORT_LOCAL_NS {
 struct Carve { __m128 m[4], c, one, half; float r, eps, leaf; uint32_t planes, nodes, end, out; };
 int carve(const Carve& K, uint32_t nd)
 {
@@ -283,7 +290,7 @@ extern "C" { extern PPU_THREAD_LOCAL void (*g_trampoline_fn)(void*); void ps3_in
 void func_0035F460(ppu_context*); void func_00362588(ppu_context*); void func_00368CD8(ppu_context*); void func_003688E8(ppu_context*); void func_00362820(ppu_context*); void func_004A7BA0(ppu_context*);
 void func_0035AAB0(ppu_context*); void func_0035A298(ppu_context*); void func_0035C618(ppu_context*); void func_0035CD98(ppu_context*); void func_0035CEF0(ppu_context*); void func_0035EE70(ppu_context*); void func_0035EE70_nat(ppu_context*); void func_0035A788(ppu_context*);
 int g_pair_eager, g_pair_verify; unsigned g_pair_stale;   /* the offline test: take the scratch block at once like the original; look for parts that changed under the list */
-namespace {
+PORT_LOCAL_NS {
 struct Parts { static constexpr int MAX = 4096; alignas(32) float x[MAX + 8], y[MAX + 8], z[MAX + 8], r[MAX + 8]; alignas(32) uint32_t f[MAX + 8]; uint32_t p[MAX + 8], m[MAX + 8]; int n; bool flags; };
 struct PairHit { uint32_t a, b, k; };
 inline void drain(ppu_context* c) { while (g_trampoline_fn) { void (*t)(void*) = g_trampoline_fn; g_trampoline_fn = nullptr; t(c); } }
@@ -457,7 +464,11 @@ extern "C" extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;   /* ppu_loader.cp
 #include "main_char.h"
 extern "C" { extern volatile int g_lab_far; }
 #include "main_char2.h"
+#include "main_world.h"
+#include "main_world2.h"
+#include "main_sound.h"
 #include "main_cmds.h"
+#include "main_blocks.h"
 
 void func_00284BC8(ppu_context* ctx); void func_00369698(ppu_context* ctx); void func_00026970(ppu_context* ctx); void func_00369118(ppu_context* ctx); void func_00385F48(ppu_context* ctx); void func_001E1B78(ppu_context* ctx); void func_00383F48(ppu_context* ctx); void func_000D12C0(ppu_context* ctx);
 static const NatEntry kNat[] = { { PGM(0x369118), func_00369118, n_369118, NAT_R3 }, { PGM(0x385F48), func_00385F48, n_385F48, 0 }, { PGM(0x1E1B78), func_001E1B78, n_1E1B78, 0 },
@@ -480,7 +491,15 @@ static const NatEntry kNat[] = { { PGM(0x369118), func_00369118, n_369118, NAT_R
                                   { PGM(0x202D00), func_00202D00, n_202D00, 0 }, { PGM(0x202E98), func_00202E98, n_202E98, 0 }, { PGM(0x354D88), func_00354D88, n_354D88, 0 },
                                   { PGM(0x114250), func_00114250, n_114250, 0 }, { PGM(0x0285A0), func_000285A0, n_0285A0, 1 }, { PGM(0x4BBFA8), func_004BBFA8, n_4BBFA8, 1 },
                                   { PGM(0x4D1288), func_004D1288, n_4D1288, 1 }, { PGM(0x497638), func_00497638, n_497638, 1 },
-                                  { PGM(0x280E28), func_00280E28, n_280E28, 1 }, { PGM(0x3546A0), func_003546A0, n_3546A0, 1 }, { PGM(0x355420), func_00355420, n_355420, 0 }, { PGM(0x219BA8), func_00219BA8, n_219BA8, 0 }, { PGM(0x3559D0), func_003559D0, n_3559D0, 0 }, { PGM(0x0C1620), func_000C1620, n_0C1620, 0 }, { PGM(0x284BC8), func_00284BC8, n_284BC8, 0 }, { PGM(0x369698), func_00369698, n_369698, NAT_R3 } };
+                                  { PGM(0x280E28), func_00280E28, n_280E28, 1 }, { PGM(0x3546A0), func_003546A0, n_3546A0, 1 }, { PGM(0x355420), func_00355420, n_355420, 0 }, { PGM(0x219BA8), func_00219BA8, n_219BA8, 0 }, { PGM(0x3559D0), func_003559D0, n_3559D0, 0 }, { PGM(0x0C1620), func_000C1620, n_0C1620, 0 }, { PGM(0x284BC8), func_00284BC8, n_284BC8, 0 }, { PGM(0x369698), func_00369698, n_369698, NAT_R3 },
+                                  /* 104: main_world.h */
+                                  { PGM(0x383290), func_00383290, n_383290, NAT_R3 }, { PGM(0x202598), func_00202598, n_202598, NAT_R3 }, { PGM(0x2065C0), func_002065C0, n_2065C0, NAT_R3 }, { PGM(0x208300), func_00208300, n_208300, 0 }, { PGM(0x2061E0), func_002061E0, n_2061E0, NAT_R3 },
+                                  { PGM(0x11F230), func_0011F230, n_11F230, 0 }, { PGM(0x452AB0), func_00452AB0, n_452AB0, NAT_R3 }, { PGM(0x1E5040), func_001E5040, n_1E5040, 0 }, { PGM(0x1E56B8), func_001E56B8, n_1E56B8, 0 },
+                                  { PGM(0x024A10), func_00024A10, n_024A10, 0 }, { PGM(0x3243F8), func_003243F8, n_3243F8, 0 }, { PGM(0x1DB8B8), func_001DB8B8, n_1DB8B8, NAT_R3 },
+                                  /* 116: main_world2.h */
+                                  { PGM(0x189A08), func_00189A08, n_189A08, NAT_R3 }, { PGM(0x21D4B0), func_0021D4B0, n_21D4B0, 0 }, { PGM(0x2B3418), func_002B3418, n_2B3418, 0 }, { PGM(0x2B3DB8), func_002B3DB8, n_2B3DB8, 0 }, { PGM(0x2B4088), func_002B4088, n_2B4088, 0 },
+                                  /* 121: main_sound.h */
+                                  { PGM(0x4FED30), func_004FED30, n_4FED30, NAT_R3 }, { PGM(0x4FE4F8), func_004FE4F8, n_4FE4F8, NAT_R3 }, { PGM(0x50D4E8), func_0050D4E8, n_50D4E8, NAT_R3 }, { PGM(0x4FD140), func_004FD140, n_4FD140, NAT_R3 } };
 const NatEntry* nat_find(uint32_t a) { for (const NatEntry& e : kNat) if (a && e.addr == a) return &e; return nullptr; }
 static int s_nat_ref;   /* the fuzz test runs the originals with this on */
 static int nat_on() { if (__builtin_expect(s_nat_ref, 0)) return 0; static const int env = [] { const char* e = getenv("MAIN_NATIVE"); return e ? atoi(e) : 1; }(); return g_lab_on && g_lab_opt >= 0 ? (g_lab_opt & 4096) != 0 : env; }
@@ -763,6 +782,25 @@ NATC(003546A0, 97)
 NATC(00355420, 98)
 NATC(00219BA8, 99)
 NATC(003559D0, 100) NATC(000C1620, 101) NATC(00284BC8, 102)
+/* the world update: main_world.h; LIVE_AB opt bit 16777216 = off, with the older ones that only pointers call (world_init) */
+static inline bool world_old() { return __builtin_expect(g_lab_on && g_lab_opt >= 0 && (g_lab_opt & 16777216), 0); }
+#define NATO(fn, i) void func_##fn##_nat(ppu_context* ctx) { const NatEntry& e = kNat[i]; if (__builtin_expect(g_nat_replay, 0)) { const int r = nat_enter(e.addr, e.orig, e.neu, e.ret, ctx); if (r == 2) return; (r ? e.neu : e.orig)(ctx); return; } \
+    static unsigned n; int on = nat_on(); if (world_old()) on = 0; (on == 1 || (on == 2 && (++n & 1)) ? e.neu : e.orig)(ctx); }
+NATO(00383290, 104) NATO(00202598, 105) NATO(002065C0, 106) NATO(00208300, 107) NATO(002061E0, 108) NATO(0011F230, 109) NATO(00452AB0, 110) NATO(001E5040, 111) NATO(001E56B8, 112) NATO(00024A10, 113) NATO(003243F8, 114) NATO(001DB8B8, 115)
+NATO(00189A08, 116) NATO(0021D4B0, 117) NATO(002B3418, 118) NATO(002B3DB8, 119) NATO(002B4088, 120)
+NATO(004FED30, 121) NATO(004FE4F8, 122) NATO(0050D4E8, 123) NATO(004FD140, 124)
+NATO(000B0880, 47) NATO(0014C6F0, 46)   /* finished long ago, but their callers still named the originals */
+void w_touch(ppu_context* c) { func_002B3418_nat(c); }
+/* The game's own table of addresses names the originals, so a rewrite that is reached through a pointer has to be put in there: until 2026-12-27 some finished ones never ran. */
+#define NATP(fn) static void func_##fn##_ptr(ppu_context* ctx) { if (world_old()) func_##fn(ctx); else func_##fn##_nat(ctx); }
+NATP(00222D30) NATP(0022D2D0) NATP(002223C8) NATP(0021FB90) NATP(0041AA70) NATP(00355B10) NATP(002601F8)
+extern "C" void world_init(void)
+{
+    static const struct { uint32_t a; void (*f)(ppu_context*); } t[] = { { PGM(0x222D30), func_00222D30_ptr }, { PGM(0x22D2D0), func_0022D2D0_ptr }, { PGM(0x2223C8), func_002223C8_ptr }, { PGM(0x21FB90), func_0021FB90_ptr }, { PGM(0x41AA70), func_0041AA70_ptr }, { PGM(0x355B10), func_00355B10_ptr }, { PGM(0x2601F8), func_002601F8_ptr },
+        { PGM(0x2065C0), func_002065C0_nat }, { PGM(0x208300), func_00208300_nat }, { PGM(0x2061E0), func_002061E0_nat }, { PGM(0x11F230), func_0011F230_nat }, { PGM(0x024A10), func_00024A10_nat }, { PGM(0x3243F8), func_003243F8_nat }, { PGM(0x1DB8B8), func_001DB8B8_nat }, { PGM(0x2B4088), func_002B4088_nat } };
+    if (const char* e = getenv("WORLD_PTR")) if (*e == '0') return;
+    for (const auto& x : t) ppu_register_function(x.a, x.f);
+}
 /* 369698 (main_phys.h); LIVE_AB opt bit 8388608 = off */
 void func_00369698_nat(ppu_context* ctx)
 {

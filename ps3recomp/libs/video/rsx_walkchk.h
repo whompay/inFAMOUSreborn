@@ -15,7 +15,7 @@ __attribute__((noinline, cold)) static void wck_batch(void)
     if (s_wck_on < 0) { const char* e = getenv("WALK_CHECK"); s_wck_on = e && *e && getenv("WALK_REPLAY") ? 1 : 0; if (s_wck_on) s_wck_f = fopen(e, "wb"); }
     if (!s_wck_on || !s_wck_f) return;
     rsx_vtx_sync();
-    const int par = s_d3d.vp_parity; const u16* const map = s_recmap_a[par]; const u32 n = s_d3d.draw_count;
+    const int par = s_d3d.vp_parity; const u32* const map = s_recmap_a[par]; const u32 n = s_d3d.draw_count;
     static u32 out[MAX_DRAWS][12];
     if (!s_wck_vc && s_vc_size) s_wck_vc = (char*)calloc(1, s_vc_size + 64);
     for (u32 k = 0; s_wck_vc && k < s_vc_ncp[par]; k++) {    /* the uploads this frame is about to queue, into our own copy of the cache */
@@ -50,11 +50,11 @@ __attribute__((noinline, cold)) static void wck_batch(void)
         if (r->samp_tbl >= 0 && r->samp_tbl < s_samp_n) WCK(o[4], s_samp_keys[r->samp_tbl]);
         const VPVSEntry* const ve = r->vs_idx >= 0 && r->vs_idx < s_d3d.vp_vs_n ? &s_d3d.vp_vs[r->vs_idx] : NULL;
         if (ve) WCK(o[5], ve->hash);
-        const char* const vc = (const char*)s_d3d.vp_cb_mapped + ((u64)par * s_max_draws + r->vcb_slot) * VP_CB_STRIDE;
+        const char* const vc = vcb_cpu(par, r->vcb_slot);
         for (u32 c = 0; c < RSX_MAX_VERTEX_CONSTANTS; c++)
             if (!ve || !ve->cvalid || ve->crel || ((ve->cuse[c >> 5] >> (c & 31u)) & 1u)) o[7] = wck_h(o[7], vc + c * 16u, 16);
         o[8] = wck_h(0, vc + RSX_MAX_VERTEX_CONSTANTS * 16u, 32);
-        const char* const fc = (const char*)s_d3d.vp_fpcb_mapped + ((u64)par * s_max_draws + r->fcb_slot) * VP_FPCB_STRIDE;
+        const char* const fc = fcb_cpu(par, r->fcb_slot);
         const u32 nk = r->fp_meta_valid ? (r->fp_const_count < FP_K_SLOTS ? r->fp_const_count : FP_K_SLOTS) : 0;
         o[9] = wck_h(wck_h(0, fc, 80u + nk * 16u), fc + 1120, 16);
         if (r->vb_chunk != VC_CHUNK_ID && r->vb_chunk < VP_MAX_CHUNKS && s_vpc_map[par][r->vb_chunk])

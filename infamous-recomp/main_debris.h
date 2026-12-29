@@ -2,7 +2,7 @@
  * 0035B480: the edges of body C near the contact against the solid of body B: every edge between two of the chosen faces (r6) is cut by B's planes; per stretch that is inside
  * one 0x70 record {start, end, start plane, end plane, .., corner, face, corner, face}, then all moved into the world. Returns how many. */
 void func_0035B480(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 /* a plane through a placement: turned by Q, its distance moved along, then length one again (left alone when almost nothing) */
 inline V db_plane(const V* Q, V q3, V p, float eps, V half)
 {
@@ -44,7 +44,7 @@ static void n_35B480(ppu_context* c)
 }
 /* 00204138: the box and the ball around one group of bodies: min, max, {centre, radius}. The bodies' corners now, and a body's last few as well where it was before. */
 void func_00204138(ppu_context*); void func_00381BE8(ppu_context*); void func_00385700(ppu_context*); void func_002075F0(ppu_context*); void func_001FFDF0(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline V db_len4(V d, V half)   /* four lengths at once; almost nothing counts as 0 */
 {
     const V z = _mm_setzero_ps(), o = _mm_set1_ps(1.0f), r = _mm_div_ps(o, _mm_sqrt_ps(d)), k = jmad(_mm_sub_ps(o, _mm_mul_ps(d, jmad(r, r, z))), jmad(r, half, z), r);
@@ -88,7 +88,7 @@ static void n_204138(ppu_context* c)
 }
 /* 002078F8: two groups passed each other along an axis: a pair begins, goes on or ends. 00207D10: puts one axis's list {end or begin, .., place, group} back in order. */
 void func_002078F8(ppu_context*); void func_00207D10(ppu_context*); void func_002056E0(ppu_context*); void func_002077D8(ppu_context*); void func_0035A1D8(ppu_context*); void func_00206DC0(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline V db_z3(V v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 1, 0)); }
 int32_t db_ask(ppu_context* c, uint32_t a, uint32_t b, uint32_t slot)   /* what each says to the other: the larger answer */
 {

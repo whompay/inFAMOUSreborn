@@ -107,6 +107,8 @@ void  rsx_dlss_note_many(uint32_t n, uint32_t last_index, uint32_t zeta_off);   
 /* render_frame: the batch just handed to the render thread; present = it ends with a Present. */
 void  rsx_dlss_handoff(int present);
 int   rsx_dlss_hooks_on(void);   /* v243K: DLSS / FSR / probe configured (per-draw hooks needed) */
+int   rsx_dlss_watching(void);   /* no upscaler, but depth and camera are collected (rsx_hide.inl) */
+int   rsx_dlss_watch_due(void); void rsx_dlss_watch_set(void);   /* that has to change / change it: both threads idle, between two frames */
 int  rsx_dlss_jitter_on(void);   /* the picture is moved by parts of a pixel each frame */
 uint32_t rsx_dlss_exec_zeta(void);   /* main depth surface (guest offset) of the batch being executed */
 /* Replay: index of the batch's last main-scene draw (0xFFFFFFFF = none). Right after it the scene depth is complete;

@@ -3982,6 +3982,9 @@ static void gcm_flip_note_into_fifo(u32 bufferId)
                     ctx, cur, end, cur ? gcm_ea2io(cur) : 0u, 10); }
         return;
     }
+#ifdef PS3RECOMP_DLSS
+    { extern unsigned rsx_reflex_frame_now(void); extern void ps3_hide_flip(u32 frame); ps3_hide_flip(rsx_reflex_frame_now()); }   /* ps3_hide.h */
+#endif
     { extern unsigned rsx_reflex_sim_end(void); vm_write32(cur, GCM_FLIP_NOTE | (rsx_reflex_sim_end() << 3) | (bufferId & 7u)); }   /* + the frame's number, rsx_reflex.h */
     vm_write32(ctx + 8, cur + 4);
 }

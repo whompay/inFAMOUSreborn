@@ -760,6 +760,32 @@ static void pad_poll_keyboard(int merge)
  * a controller plugged in mid-game is picked up up to 1 s later. ABX 0x100 = old (probe every poll). */
 static unsigned long long pad_now_ms(void);
 extern volatile int g_abx;
+/* local: the sweep fills s_scan (host slots); pad_scan_done hands it over in one step. The game only reads port 0. Something else Windows
+ * takes for a controller (some keyboards, virtual pads) can hold slot 0, or a pad comes back on slot 1: then the pad in the player's
+ * hands did nothing. So port 0 gets the controller used last, and the two change places. s_scan_first = its host slot. */
+static PadHostState s_scan[PAD_MAX_HOST_PORTS];
+static volatile int s_scan_first = 0;
+static int pad_host_slot(int port) { const int f = s_scan_first; return port == 0 ? f : port == f ? 0 : port; }
+static int pad_scan_used(const PadHostState* h)
+{
+    return h->connected && (h->buttons || h->analog_lx < 80 || h->analog_lx > 176 || h->analog_ly < 80 || h->analog_ly > 176 ||
+                            h->analog_rx < 80 || h->analog_rx > 176 || h->analog_ry < 80 || h->analog_ry > 176);
+}
+static int pad_scan_pick(const PadHostState* h, int cur)
+{
+    if (pad_scan_used(&h[cur])) return cur;
+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) if (pad_scan_used(&h[i])) return i;
+    if (h[cur].connected) return cur;
+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) if (h[i].connected) return i;
+    return 0;
+}
+static void pad_scan_done(void)
+{
+    const int f = pad_scan_pick(s_scan, s_scan_first);
+    if (f != s_scan_first) { printf("[cellPad] the game now gets the controller on slot %d\n", f); fflush(stdout); s_scan_first = f; }
+    for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) s_host_state[i] = s_scan[pad_host_slot(i)];
+}
+
 static void pad_poll_xinput(void)
 {
     static int reprobe_ms = -1;
@@ -778,18 +804,18 @@ static void pad_poll_xinput(void)
         memset(&state, 0, sizeof(state));
 
         if (backoff && next_probe[i] && now < next_probe[i]) {   /* v221B: empty slot, not due yet */
-            s_host_state[i].connected = 0;
+            s_scan[i].connected = 0;
             continue;
         }
         DWORD result = XInputGetState((DWORD)i, &state);
         if (result != ERROR_SUCCESS) {
-            s_host_state[i].connected = 0;
+            s_scan[i].connected = 0;
             next_probe[i] = backoff ? now + (unsigned long long)reprobe_ms : 0;   /* v221B */
             continue;
         }
         next_probe[i] = 0;   /* v221B: connected -> read every poll */
 
-        s_host_state[i].connected = 1;
+        s_scan[i].connected = 1;
         XINPUT_GAMEPAD* gp = &state.Gamepad;
 
         /* Map XInput buttons to PS3 CELL_PAD_CTRL_* */
@@ -811,7 +837,7 @@ static void pad_poll_xinput(void)
         if (gp->wButtons & XINPUT_GAMEPAD_A)              btns |= CELL_PAD_CTRL_CROSS;
         if (gp->wButtons & XINPUT_GAMEPAD_X)              btns |= CELL_PAD_CTRL_SQUARE;
 
-        s_host_state[i].buttons = btns;
+        s_scan[i].buttons = btns;
         /* v193: controller activity -> controller prompts (sticks past ~37 %, so drift does not flip it) */
         { const int st = (gp->sThumbLX > 12000 || gp->sThumbLX < -12000 || gp->sThumbLY > 12000 || gp->sThumbLY < -12000 ||
                           gp->sThumbRX > 12000 || gp->sThumbRX < -12000 || gp->sThumbRY > 12000 || gp->sThumbRY < -12000);
@@ -824,26 +850,26 @@ static void pad_poll_xinput(void)
          * whose bits (0x7F) alias SELECT+START and can make the guest self-exit.
          * (via sagemono, PR #42) */
         { const short dz = pad_port_dz();   /* local: settings menu "Extra Stick Dead Zone" */
-        s_host_state[i].analog_lx = pad_xinput_stick_to_u8(gp->sThumbLX, dz);
-        s_host_state[i].analog_ly = (u8)(256 - pad_xinput_stick_to_u8(gp->sThumbLY, dz));
-        s_host_state[i].analog_rx = pad_xinput_stick_to_u8(gp->sThumbRX, dz);
-        s_host_state[i].analog_ry = (u8)(256 - pad_xinput_stick_to_u8(gp->sThumbRY, dz)); }
+        s_scan[i].analog_lx = pad_xinput_stick_to_u8(gp->sThumbLX, dz);
+        s_scan[i].analog_ly = (u8)(256 - pad_xinput_stick_to_u8(gp->sThumbLY, dz));
+        s_scan[i].analog_rx = pad_xinput_stick_to_u8(gp->sThumbRX, dz);
+        s_scan[i].analog_ry = (u8)(256 - pad_xinput_stick_to_u8(gp->sThumbRY, dz)); }
 
         /* Triggers */
-        s_host_state[i].trigger_l2 = gp->bLeftTrigger;
-        s_host_state[i].trigger_r2 = gp->bRightTrigger;
+        s_scan[i].trigger_l2 = gp->bLeftTrigger;
+        s_scan[i].trigger_r2 = gp->bRightTrigger;
 
         /* Pressure-sensitive buttons: XInput has digital only, so 0 or 255 */
-        s_host_state[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
-        s_host_state[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
-        s_host_state[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
-        s_host_state[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
-        s_host_state[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
-        s_host_state[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
-        s_host_state[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
-        s_host_state[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
-        s_host_state[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
-        s_host_state[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
+        s_scan[i].press_up       = (btns & CELL_PAD_CTRL_UP)       ? 255 : 0;
+        s_scan[i].press_down     = (btns & CELL_PAD_CTRL_DOWN)     ? 255 : 0;
+        s_scan[i].press_left     = (btns & CELL_PAD_CTRL_LEFT)     ? 255 : 0;
+        s_scan[i].press_right    = (btns & CELL_PAD_CTRL_RIGHT)    ? 255 : 0;
+        s_scan[i].press_triangle = (btns & CELL_PAD_CTRL_TRIANGLE) ? 255 : 0;
+        s_scan[i].press_circle   = (btns & CELL_PAD_CTRL_CIRCLE)   ? 255 : 0;
+        s_scan[i].press_cross    = (btns & CELL_PAD_CTRL_CROSS)    ? 255 : 0;
+        s_scan[i].press_square   = (btns & CELL_PAD_CTRL_SQUARE)   ? 255 : 0;
+        s_scan[i].press_l1       = (btns & CELL_PAD_CTRL_L1)       ? 255 : 0;
+        s_scan[i].press_r1       = (btns & CELL_PAD_CTRL_R1)       ? 255 : 0;
     }
 }
 
@@ -870,9 +896,9 @@ static void pad_merge_sdl3(void)
     int k = 0;
     for (int i = 0; i < PAD_MAX_HOST_PORTS; i++) {
         s_sdl_slot[i] = -1;
-        if (s_host_state[i].connected || k >= ns) continue;
+        if (s_scan[i].connected || k >= ns) continue;
         const PadSdlPad* p = &sp[k];
-        PadHostState* h = &s_host_state[i];
+        PadHostState* h = &s_scan[i];
         const u16 b = p->buttons;
         h->connected = 1; h->buttons = b;
         h->analog_lx = p->lx; h->analog_ly = p->ly; h->analog_rx = p->rx; h->analog_ry = p->ry;
@@ -1085,7 +1111,7 @@ static void pad_poll_backend_do(void)
     pad_poll_xinput();
     {   /* local: which controller is in use (pad_kind.h) */
         int xc[4], xa[4], sk[PAD_MAX_HOST_PORTS] = { 0 }, sa[PAD_MAX_HOST_PORTS] = { 0 }, ns = 0; u16 xb[4], sb[PAD_MAX_HOST_PORTS] = { 0 };
-        for (int i = 0; i < 4; i++) { xc[i] = i < PAD_MAX_HOST_PORTS && s_host_state[i].connected; xa[i] = xc[i] && s_xi_act[i]; xb[i] = xc[i] ? s_host_state[i].buttons : 0; }
+        for (int i = 0; i < 4; i++) { xc[i] = i < PAD_MAX_HOST_PORTS && s_scan[i].connected; xa[i] = xc[i] && s_xi_act[i]; xb[i] = xc[i] ? s_scan[i].buttons : 0; }
 #ifdef PS3RECOMP_SDL3
         PadSdlPad sp[PAD_MAX_HOST_PORTS]; ns = pad_sdl3_get(sp, PAD_MAX_HOST_PORTS);
         for (int i = 0; i < ns; i++) { const PadSdlPad* p = &sp[i]; sk[i] = p->kind; sb[i] = p->buttons;
@@ -1096,6 +1122,7 @@ static void pad_poll_backend_do(void)
 #ifdef PS3RECOMP_SDL3
     pad_merge_sdl3();   /* PlayStation / Steam controllers into the ports XInput left empty */
 #endif
+    pad_scan_done();
 #elif PAD_BACKEND_SDL2
     pad_poll_sdl2();
 #endif
@@ -2481,8 +2508,9 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
     param = GUEST_PTR(param, CellPadActParam*);
 #if defined(PS3RECOMP_SDL3) && PAD_BACKEND_XINPUT
     if (!pad_rumble_enabled()) return CELL_OK;   /* PAD_RUMBLE=0 */
-    if (port_no < PAD_MAX_HOST_PORTS && s_sdl_slot[port_no] >= 0) {   /* a PlayStation / Steam controller */
-        pad_sdl3_rumble(s_sdl_slot[port_no], param->motor[CELL_PAD_ACTUATOR_PARAM_SMALL], param->motor[CELL_PAD_ACTUATOR_PARAM_LARGE]);
+    const int slot = port_no < PAD_MAX_HOST_PORTS ? pad_host_slot((int)port_no) : 0;
+    if (port_no < PAD_MAX_HOST_PORTS && s_sdl_slot[slot] >= 0) {   /* a PlayStation / Steam controller */
+        pad_sdl3_rumble(s_sdl_slot[slot], param->motor[CELL_PAD_ACTUATOR_PARAM_SMALL], param->motor[CELL_PAD_ACTUATOR_PARAM_LARGE]);
         return CELL_OK;
     }
 #endif
@@ -2493,7 +2521,7 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
         XINPUT_VIBRATION vib;
         vib.wLeftMotorSpeed  = (WORD)(param->motor[CELL_PAD_ACTUATOR_PARAM_LARGE] * 257);
         vib.wRightMotorSpeed = (WORD)(param->motor[CELL_PAD_ACTUATOR_PARAM_SMALL] * 257);
-        XInputSetState((DWORD)port_no, &vib);
+        XInputSetState((DWORD)pad_host_slot((int)port_no), &vib);
     }
 #endif
 

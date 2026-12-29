@@ -217,7 +217,8 @@ static volatile uint32_t s_pop_cur = 0;
 static uint32_t s_pop_veh[64];
 static int s_pop_nveh = 0;
 static bool car_pop_is_veh(uint32_t self) { for (int i = 0; i < s_pop_nveh; i++) if (s_pop_veh[i] == self) return true; return false; }
-extern "C" void car_pop_enter(uint32_t self) { s_pop_cur = self; }
+extern "C" { uint64_t g_car_turn_t0; }   /* zone_load.cpp func_00249A30_pause */
+extern "C" void car_pop_enter(uint32_t self) { s_pop_cur = self; g_car_turn_t0 = __rdtsc(); }
 extern "C" void car_pop_leave(void) { s_pop_cur = 0; }
 /* Hook in func_002491F0 (only called by func_00249A30, three times per update with r8 = mode: 1 = list [cfg+0x20],
  * scale 1.0; 0 = list [cfg+0x0], scale 1.25; 2 = list [cfg+0x40], scale 1.0, aimed by another input).

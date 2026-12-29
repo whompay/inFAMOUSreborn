@@ -17,21 +17,28 @@ its data files are not included here; the patches quote parts of its translated 
 ## What this version changes
 
 - **Much higher frame rates.** On the test PC (8-core CPU, mid-range RTX card, 1080p) the busy plaza at the
-  start went from 38.5 fps in the original to about 155 fps. Other PCs will see other numbers.
+  start went from 38.5 fps in the original to about 140 fps, measured the same way in both. Other PCs will see other numbers.
   The heaviest parts of the game's code are rewritten by hand, unmoving scenery and its shadows are no
   longer sent to the graphics card from scratch every frame, and more work runs in parallel.
 - **Less CPU work.** Unlimited, that mostly turns into a higher frame rate. With a frame rate limit it means a less
   busy CPU. [How it runs with fewer cores](#fewer-cpu-cores-simulated) is below.
-- **Less work for the graphics card at high resolutions.** At 4K the test PC (RTX 4060 Ti) runs 15 to 20% faster with DLSS or
-  DLAA than test version 4.
+- **Less work for the graphics card at high resolutions.** At 4K the test PC (RTX 4060 Ti) reaches about 130 fps with DLSS
+  Quality and about 100 fps with DLAA at the same plaza.
 - **Low Latency** setting (Settings, Video): the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on
   cards that have it. Pictures are also shown as soon as they are finished, no longer up to one frame late.
-- **Even frame pacing** with a frame rate limit, and a frame time graph drawn as a line (F1).
-- **Fewer stutters** while the city loads in, and shaders are prepared before the game starts.
+- **Even frame pacing** with a frame rate limit, also while the camera turns, and a frame time graph drawn as a line (F1).
+- **Fewer stutters** while the city loads in and on fast rides along the train tracks. Shaders are prepared before the game
+  starts, now also those of areas and enemies you have not met yet.
+- **More of the city in full detail** (Detailed City Blocks, under Settings, Graphics). The original keeps the 8 nearest blocks
+  in full detail and shows blurry stand-ins behind them; up to 16 are possible now. It costs frame rate, most of all from
+  high up.
+- **Skip Covered Scenery**: scenery that stands fully behind buildings is not drawn. On by default.
 - **Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
   crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall at high frame rates,
   shadows of whole buildings flickering at long draw distances, the picture standing still for seconds in very busy
-  views at a high detail distance, and Continue loading an older autosave when a newer save was there.
+  views at a high detail distance, a large drop when the camera spins quickly there, and Continue loading an older
+  autosave when a newer save was there, green or wrong textures on some starts, a crash while saving destroying the
+  save, and a controller being ignored when Windows lists another one first.
 - **Better picture with DLSS / DLAA:** cars, people and the train are less blurry in the distance, pedestrians are no longer
   transparent at a distance, and trash on the water at the coast no longer flashes black.
 - **The US disc works too**, not only the European one.
@@ -41,9 +48,12 @@ its data files are not included here; the patches quote parts of its translated 
   stay close to the style of the original game.
 - **Picture mods** made for the PS3 game, such as Xbox buttons or other clothes for Cole, with a switch for each
   ([see below](#picture-mods-optional)).
+- **Saving and loading inside the game's own menu** instead of a Windows box: choose a save to write over or make a new one,
+  load or delete one, with the autosave on top. Stay on a save for a second to see its details, such as dead drops, blast
+  shards and stunts.
 - **Mods and saves in the launcher:** add mods and switch them before you play, back up saves and go back to an earlier one.
-- **Options:** shadow quality and distance, distance blur, detail distances, buffering, frame rate limits up to 240, controller
-  dead zones and camera acceleration, skip intro, FSR 1.0 (built in).
+- **Options:** shadow quality and distance, distance blur, detail distances, buffering, graphics memory (as needed or
+  reserved), frame rate limits up to 240, controller dead zones and camera acceleration, skip intro, FSR 1.0 (built in).
 - **DLSS / DLAA and newer FSR from the launcher:** pick the option, accept the license of NVIDIA or AMD, and the launcher
   downloads the files from them and builds the game again ([see below](#dlss-and-fsr-optional)). The original supports DLSS
   and FSR too, but the files have to be added by hand; this version also makes DLSS work better in areas without power.
@@ -54,7 +64,8 @@ the side missions on the first island have been completed, and only on an Evil p
 playthrough may have unknown problems. If you find one, please report it
 [here](https://github.com/dombom645/inFAMOUSreborn-tuned/issues) and say which mission you were in.
 
-Known problem: the game froze once in a long session, and the cause has not been found.
+Known problems: the game froze once in a long session, and once the graphics card stopped responding while the pause menu was
+open. Neither cause has been found.
 
 ## Install
 
@@ -88,15 +99,15 @@ game code and builds what is missing or damaged again. `Update inFamous.cmd` in 
 - Windows 10 or 11 (64-bit) and a GPU with Direct3D 12 support.
 - A CPU with AVX2: Intel Core since 2013 or any AMD Ryzen. Many Pentium and Celeron models do not have it.
   On a CPU without AVX2 the installer builds a slower version by itself (it still needs SSE4.1). **That version is
-  experimental.** It has only been run on the test PC, where it reached about 80% of the normal version's frame rate.
+  experimental.** It has only been run on the test PC, where it reached 70 to 80% of the normal version's frame rate.
   Nobody has tried it on a real older CPU yet, so a report either way helps.
 - This version has been tested on one PC, and an earlier build also ran on a second one (Ryzen 7 5700X, RTX 3080 Ti).
   Both have 8-core, 16-thread CPUs.
 - [Python 3.10+](https://www.python.org/downloads/) with "Add python.exe to
   PATH" ticked.
-- [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/)
+- [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/), 2022 or 2026,
   with the **Desktop development with C++** workload and the **C++ Clang
-  Compiler for Windows** component.
+  Compiler for Windows** component. The launcher can install them for you.
 - [RPCS3](https://rpcs3.net), only if your `PS3_GAME\USRDIR` has `EBOOT.BIN`
   but no decrypted `EBOOT.elf`. Setup uses it to decrypt the executable.
 - About 12 GB of free disk space and 16 GB of RAM.
@@ -108,22 +119,24 @@ else stayed the same:
 
 | Cores / threads left | Average | Slowest 1% |
 |---|---|---|
-| 8 / 16 (all) | 156 fps | 109 fps |
-| 6 / 12 | 140 fps | 96 fps |
-| 4 / 8 | 109 fps | 74 fps |
-| 4 / 4 | 77 fps | 45 fps |
+| 8 / 16 (all) | 175 fps | 120 fps |
+| 6 / 12 | 158 fps | 119 fps |
+| 4 / 8 | 113 fps | 83 fps |
+| 4 / 4 | 87 fps | 56 fps |
 
 Please read these as a rough guide, not as a promise:
 
 - The cores that were left are still those of a fast, recent CPU with an unusually large 96 MB cache. **A real older
   CPU has slower cores and much less cache, so it will be slower than this.** How much slower has not been measured.
-- It is one place: the plaza at the start, 1080p, no frame rate limit. Other places can be heavier, and big explosions
-  are.
-- Each row is one run of about half a minute (two for the first row), with nothing else running on the PC. The same
-  test can differ by a few percent from run to run.
+- It is one place: a loop around the plaza at the start, looking at its middle, 1080p, no frame rate limit. Other places
+  can be heavier, and big explosions are.
+- Each row is one run of about 45 seconds (two for the first row), measured on December 28, 2026 with nothing else running
+  on the PC. The same test can differ by a few percent from run to run.
+- The first row is higher than the number at the top of this page. That one was measured from outside the game, the only
+  way that also works with the original, and the tool for it takes some speed itself.
 
 With 4 cores and 4 threads the frame rate was uneven, so a frame rate limit may feel better there. With all cores and
-a 60 fps limit the game kept about 4 of the 16 threads busy.
+a 60 fps limit the game kept fewer than 4 of the 16 threads busy.
 
 ## Building the installer
 
@@ -142,7 +155,9 @@ maintainer commands.
 
 Start **inFamous.exe** and press **Play**. Its **Settings** open into Video, Graphics, Controls and Game, saved to
 `settings.ini`; the same settings are in the game's pause menu under **Settings**.
-**Saves** shows how far each save is, makes backups, restores them and copies saves from another install of this port.
+To save or load in the game, open the pause menu and choose **Saved Data**. Saves deleted there are moved to the folder
+`savedata_deleted` next to your saves, so a mistake can be undone by hand.
+**Saves** in the launcher shows how far each save is, makes backups, restores them and copies saves from another install of this port.
 Saves that are replaced are backed up first. Backups are in `infamous-recomp\gamedata\save-backups`.
 `inFamous.exe --play` or `Play inFamous.cmd` starts the game straight away. The first start prepares the shaders,
 so it takes a little longer. Controllers work as on the console, and keyboard and mouse are supported.

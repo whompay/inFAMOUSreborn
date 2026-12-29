@@ -210,7 +210,7 @@ const VS_COMPONENTS: &[&str] = &[
     "Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset",
 ];
 
-/// Any Visual Studio 2022 installation (with or without the C++ parts).
+/// Any Visual Studio installation (with or without the C++ parts).
 fn any_vs() -> Option<PathBuf> {
     let pf =
         std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
@@ -304,7 +304,7 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
             log,
         )
     } else {
-        Err("winget is not available. Install \"Build Tools for Visual Studio 2022\" from visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang tools for Windows\".".into())
+        Err("winget is not available. Install \"Build Tools for Visual Studio\" (2022 or 2026) from visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang tools for Windows\".".into())
     };
     refresh_path();
     match (r, check_build_tools()) {
@@ -668,6 +668,43 @@ fn place_files(
     }
 }
 
+/// Put back only files of an install that are gone. What is there stays: this program can be a download that is
+/// older than an install that was updated since, and its files would take the port back to that version.
+fn place_missing(src: &Source, dest: &Path, wanted: &[String]) -> Result<Vec<String>, String> {
+    let gone = |f: &String| wanted.contains(f) && !util::join_slash(dest, f).exists();
+    let mut put = Vec::new();
+    match src {
+        Source::Embedded(exe) => {
+            let pl = payload::Payload::open(exe)
+                .map_err(|e| e.to_string())?
+                .ok_or("this setup program carries no port files")?;
+            for f in pl.names().map_err(|e| e.to_string())? {
+                if !gone(&f)
+                    || f.split('/')
+                        .any(|s| s.is_empty() || s == ".." || s == "." || s.contains([':', '\\']))
+                {
+                    continue;
+                }
+                if let Some(d) = pl.read(&f).map_err(|e| e.to_string())? {
+                    util::write_file(&util::join_slash(dest, &f), &d).map_err(|e| e.to_string())?;
+                    put.push(f);
+                }
+            }
+        }
+        Source::Checkout { root, files, extra } => {
+            let all = files.iter().map(|f| (f.clone(), util::join_slash(root, f)));
+            for (f, from) in all.chain(extra.iter().cloned()) {
+                if gone(&f) && from.is_file() {
+                    util::copy_file(&from, &util::join_slash(dest, &f))
+                        .map_err(|e| e.to_string())?;
+                    put.push(f);
+                }
+            }
+        }
+    }
+    Ok(put)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Installing
 // ---------------------------------------------------------------------------------------------
@@ -682,6 +719,8 @@ pub struct InstallOpts {
     pub start_menu: bool,
     pub game_title: String,
     pub link_name: String,
+    /// The launcher's Repair, or a kit being added: this is about an install that is there, not a new version.
+    pub keep: bool,
     /// NVIDIA's or AMD's files to get first; the player has accepted their license.
     pub kit: Option<&'static Kit>,
 }
@@ -954,11 +993,25 @@ fn install(
         .map_err(|e| format!("can't create {}: {e}", o.location.display()))?;
     remove_internal_documents(&o.location, &log);
     set(0.0, "Copying the PC port's files", "");
-    let placed = place_files(&o.source, &o.location, &mut |d, t| {
-        set(0.03 * d as f32 / t.max(1) as f32, "", "")
-    })?;
-    let n = placed.len();
-    log(format!("Copied {n} files to {}", o.location.display()));
+    let (wanted, github) = crate::update::installed_files(&o.location);
+    let placed = if o.keep && is_installed(&o.location) && (o.kit.is_some() || github) {
+        let p = place_missing(&o.source, &o.location, &wanted)?;
+        log(format!(
+            "The port's files are in place, {} put back.",
+            p.len()
+        ));
+        p
+    } else {
+        let p = place_files(&o.source, &o.location, &mut |d, t| {
+            set(0.03 * d as f32 / t.max(1) as f32, "", "")
+        })?;
+        log(format!(
+            "Copied {} files to {}",
+            p.len(),
+            o.location.display()
+        ));
+        p
+    };
     // Remember what the setup put here, so `update` can remove files the repository drops
     // (without this, an older setup's leftovers stayed forever and broke the first update's build).
     if let Err(e) = crate::update::record_installed(&o.location, &placed) {
@@ -1365,6 +1418,82 @@ mod tests {
             phase_for("Compiling -- the lifted code is huge; expect a long first build").is_some()
         );
         assert!(phase_for("something else").is_none());
+    }
+
+    #[test]
+    fn an_older_download_does_not_replace_updated_files() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("place-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let home = d.join("home");
+        std::fs::create_dir_all(home.join("a")).unwrap();
+        for f in ["old-x", "old-y", "old-z", "stub.exe"] {
+            std::fs::write(d.join(f), f).unwrap();
+        }
+        let files = [("a/x.c", "old-x"), ("a/y.c", "old-y"), ("a/z.c", "old-z")]
+            .map(|(p, f)| (p.to_string(), d.join(f)));
+        payload::write(&d.join("stub.exe"), &files, &d.join("setup.exe")).unwrap();
+        std::fs::write(home.join("a/x.c"), "new-x").unwrap();
+        // z was dropped by the update: it must not come back.
+        let wanted = ["a/x.c".to_string(), "a/y.c".to_string()];
+        for src in [
+            Source::Embedded(d.join("setup.exe")),
+            Source::Checkout {
+                root: d.clone(),
+                files: Vec::new(),
+                extra: files.to_vec(),
+            },
+        ] {
+            let _ = std::fs::remove_file(home.join("a/y.c"));
+            assert_eq!(place_missing(&src, &home, &wanted).unwrap(), ["a/y.c"]);
+            assert_eq!(
+                std::fs::read_to_string(home.join("a/x.c")).unwrap(),
+                "new-x"
+            );
+            assert_eq!(
+                std::fs::read_to_string(home.join("a/y.c")).unwrap(),
+                "old-y"
+            );
+            assert!(!home.join("a/z.c").exists());
+        }
+        // The whole way of the launcher: a repair with an older download, and an install into the same folder.
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        std::fs::create_dir_all(home.join("installer")).unwrap();
+        std::fs::create_dir_all(home.join(".installer")).unwrap();
+        std::fs::write(
+            home.join(format!("installer/infamous-installer{ext}")),
+            "no program",
+        )
+        .unwrap();
+        std::fs::write(home.join(".installer/state"), "").unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let state = format!("commit {commit}\nfile a/x.c\nfile a/y.c\n");
+        std::fs::write(home.join(".installer/update.state"), state).unwrap();
+        for (keep, want) in [(true, "new-x"), (false, "old-x")] {
+            let o = InstallOpts {
+                source: Source::Embedded(d.join("setup.exe")),
+                location: home.clone(),
+                game: GameSource::Folder(d.clone()),
+                rpcs3: None,
+                desktop_shortcut: false,
+                start_menu: false,
+                game_title: "Game".into(),
+                link_name: String::new(),
+                keep,
+                kit: None,
+            };
+            let r = install(
+                &o,
+                &Default::default(),
+                &AtomicBool::new(false),
+                &Default::default(),
+                &|| (),
+            );
+            assert!(r.is_err()); // the installer inside is no program
+            assert_eq!(std::fs::read_to_string(home.join("a/x.c")).unwrap(), want);
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

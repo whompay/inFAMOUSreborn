@@ -107,6 +107,7 @@ void rsx_reflex_sleep(void)
 /* main thread, after the limit: from here on the game reads its input */
 void rsx_reflex_sim_start(void) { const u32 f = s_rx_frame + 1u; s_rx_t0[f & 63u] = pace_ms(); s_rx_frame = f; if (rx_marks()) rx_mark(NVM_SIM0, f); }
 /* main thread: the game asks for the flip. Returns the frame's lowest five bits for the flip word */
+unsigned rsx_reflex_frame_now(void) { return s_rx_frame; }
 unsigned rsx_reflex_sim_end(void) { const u32 f = s_rx_frame; static u32 last; if (f != last && rx_marks()) rx_mark(NVM_SIM1, f); last = f; return f & 31u; }
 void rsx_reflex_fifo_flip(unsigned lo) { const u32 c = s_rx_frame; s_rx_fifo = c - ((c - lo) & 31u); }   /* walker */
 static void rx_handoff(void) { s_rx_batch = s_rx_fifo; }                                               /* walker, render thread idle */

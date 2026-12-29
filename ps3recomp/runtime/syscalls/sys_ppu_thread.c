@@ -44,6 +44,8 @@ static PPU_TLS int     s_exit_armed = 0;
  * -----------------------------------------------------------------------*/
 ppu_thread_info       g_ppu_threads[PPU_THREAD_MAX];
 vm_stack_alloc        g_vm_stack_alloc;
+/* local: the region for thread stacks (256 MB, inFamous uses 1.4) ends at `ea` from now on; what is above belongs to main_blocks.h. 0 = there are stacks already */
+int ps3_stacks_end_at(uint32_t ea) { if (g_vm_stack_alloc.next_addr > ea || g_vm_stack_alloc.next_addr < VM_STACK_BASE) return 0; if (g_vm_stack_alloc.region_end > ea) g_vm_stack_alloc.region_end = ea; return 1; }
 ppu_thread_entry_fn   g_ppu_thread_entry_trampoline = NULL;
 
 /* Simple mutex for thread table access */

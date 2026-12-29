@@ -19,7 +19,7 @@ You need:
 
 * **Your inFamous disc dump**: the folder that contains `PS3_GAME` (European release, BCES00220, or US release, BCUS98119).
 * **Python 3.10+** from python.org, with "Add python.exe to PATH" ticked.
-* **Visual Studio 2022 Build Tools** with the *Desktop development with C++* workload and the
+* **Visual Studio Build Tools** (2022 or 2026) with the *Desktop development with C++* workload and the
   *C++ Clang Compiler for Windows* component.
 * **RPCS3**, if your `PS3_GAME\USRDIR` has only `EBOOT.BIN` and no decrypted `EBOOT.elf`.
 * Roughly 12 GB of free disk space and 16 GB of RAM. The generated C++ files are large.

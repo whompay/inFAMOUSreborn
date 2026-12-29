@@ -150,7 +150,7 @@ static int om_draw(ID3D12GraphicsCommandList* cl, const D3D12DrawRecord* dr, D3D
         const u32 k = dr->vb_chunk < VP_MAX_CHUNKS ? dr->vb_chunk : 0;
         ID3D12Resource* const r = (s_vbm_use[k] && vbm_covered(k, dr->vb_byte_offset, (u64)dr->vb_byte_offset + (u64)dr->vertex_count * v.StrideInBytes)) ? s_vbm_use[k] : s_vpc_res[s_rf_parity][k];
         if (!r || dr->vb_byte_offset >= s_vp_max_verts * 256u) return 0;
-        v.BufferLocation = r->lpVtbl->GetGPUVirtualAddress(r) + dr->vb_byte_offset; v.SizeInBytes = s_vp_max_verts * 256u - dr->vb_byte_offset; }
+        v.BufferLocation = r->lpVtbl->GetGPUVirtualAddress(r) + dr->vb_byte_offset; v.SizeInBytes = (r == s_vbm_use[k] ? (UINT)s_vbm_usz[k] : s_vp_max_verts * 256u) - dr->vb_byte_offset; }
     if (memcmp(&v, cur, sizeof v)) { cl->lpVtbl->IASetVertexBuffers(cl, 0, 1, &v); *cur = v; }
     ID3D12Resource* const ir = (s_ibm_use && vbm_covered(VP_MAX_CHUNKS, dr->ib_off, (u64)dr->ib_off + (u64)dr->index_count * 4u)) ? s_ibm_use : s_ib_res[s_rf_parity];
     const D3D12_INDEX_BUFFER_VIEW ib = { ir->lpVtbl->GetGPUVirtualAddress(ir) + dr->ib_off, dr->index_count * 4u, DXGI_FORMAT_R32_UINT };
@@ -201,6 +201,7 @@ static ID3D12Resource* om_pass(ID3D12GraphicsCommandList* cl)
             b.Transition.StateBefore = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE; b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET; cl->lpVtbl->ResourceBarrier(cl, 1, &b);
             D3D12_CPU_DESCRIPTOR_HANDLE rh, dh; RSX_D3D12_CPU_HEAP_START(s_om_rtvh)(s_om_rtvh, &rh); RSX_D3D12_CPU_HEAP_START(s_om_dsvh)(s_om_dsvh, &dh);
             D3D12_DEPTH_STENCIL_VIEW_DESC dd; memset(&dd, 0, sizeof dd); dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; dd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+            if (rsx_dlss_watching()) dd.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL;   /* rsx_dlss_objmv_depth */
             s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_om_rt, NULL, rh); s_d3d.device->lpVtbl->CreateDepthStencilView(s_d3d.device, z, &dd, dh);
             const float none[4] = { 32768.0f, 32768.0f, 0, 0 }; cl->lpVtbl->ClearRenderTargetView(cl, rh, none, 0, NULL); cl->lpVtbl->OMSetRenderTargets(cl, 1, &rh, FALSE, &dh);
             const D3D12_RECT sc = { 0, 0, (LONG)jw[0], (LONG)jw[1] }; cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
@@ -210,7 +211,7 @@ static ID3D12Resource* om_pass(ID3D12GraphicsCommandList* cl)
         for (int r = 0; r < 4; r++) for (int k = 0; k < 4; k++) cb[4 * r + k] = (float)(pc[4 * r] * T[k] + pc[4 * r + 1] * T[4 + k] + pc[4 * r + 2] * T[8 + k] + pc[4 * r + 3] * T[12 + k]);
         memcpy(cb + 16, jw, 16);
         const D3D12_VIEWPORT vp = { 0, 0, jw[0], jw[1], dr->zmin, dr->zmax > 0.0f || dr->zmin > 0.0f ? dr->zmax : 1.0f }; cl->lpVtbl->RSSetViewports(cl, 1, &vp);
-        cl->lpVtbl->SetGraphicsRootConstantBufferView(cl, 0, s_d3d.vp_cb->lpVtbl->GetGPUVirtualAddress(s_d3d.vp_cb) + ((u64)s_rf_parity * s_max_draws + q->slot) * VP_CB_STRIDE);
+        cl->lpVtbl->SetGraphicsRootConstantBufferView(cl, 0, vcb_gpu(s_rf_parity, q->slot));
         cl->lpVtbl->SetGraphicsRootConstantBufferView(cl, 2, s_om_up->lpVtbl->GetGPUVirtualAddress(s_om_up) + at);
         /* the draws right behind it with the same constants belong to the object too */
         for (u32 s = q->slot; s < MAX_DRAWS && dr->vcb_slot == q->slot && dr->is_vp && !dr->is_clear && dr->ib_stamp == s_rf_frame_no && dr->index_count; dr = &s_rf_draws[++s]) {

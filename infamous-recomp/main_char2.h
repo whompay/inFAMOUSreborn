@@ -9,7 +9,7 @@ void func_003814A0(ppu_context*); void func_00380850(ppu_context*); void func_00
 void func_00114250(ppu_context*); void func_000285A0(ppu_context*); void func_000244A8(ppu_context*); void func_00285418(ppu_context*); void func_004D1288(ppu_context*); void func_004BBFA8(ppu_context*); void func_00497638(ppu_context*);
 void func_003F6FB8_par(ppu_context*); void func_00401570_par(ppu_context*); void func_004015D8_par(ppu_context*); extern "C" int infamous_anim_lod_skip(ppu_context*);
 void func_00280E28(ppu_context*); void func_003546A0(ppu_context*); void func_00355420(ppu_context*); void func_00219BA8(ppu_context*); void func_003559D0(ppu_context*); void func_0018A058(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 /* ---- copies and calls ---- */
 inline void c_copy(uint32_t d, uint32_t s)   /* one matrix */
 {

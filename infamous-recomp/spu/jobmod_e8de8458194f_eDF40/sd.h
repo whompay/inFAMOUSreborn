@@ -31,7 +31,7 @@ static __attribute__((noinline)) void e8_sd_start(e8_sd* s, const uint8_t* ls, u
 /* the item's entry, 0 = the normal way. rec: its record's address, D: the record */
 D4_INL uint32_t e8_sd_entry(const e8_sd* s, uint32_t rec)
 {
-    if (rec >= SD_AREA_END) return 0;
+    if (!SD_IN_AREA(rec)) return 0;
     const SdSlot* const t = sd_find(rec);
     if (!t) return 0;
     const uint32_t i = __atomic_load_n(&t->idx, __ATOMIC_ACQUIRE);

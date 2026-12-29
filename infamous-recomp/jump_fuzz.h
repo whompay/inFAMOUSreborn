@@ -2,7 +2,7 @@
  * at the edges found in the recording's memory: other boxes for the edge lookup, then single scores and whole searches with random flights, places, kinds and deadlines. */
 #include <vector>
 #include <array>
-namespace {
+PORT_LOCAL_NS {
 struct JRng { uint64_t s = 0x9E3779B97F4A7C15ULL; uint32_t u() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (uint32_t)(s >> 32); } float f(float a, float b) { return a + (b - a) * ((float)(u() & 0xFFFFFF) / 16777216.0f); } bool p(int pc) { return (int)(u() % 100) < pc; } } s_jr;
 struct JEd { uint32_t w[3]; }; std::vector<JEd> s_jed;
 struct JRef { JRef() { s_nat_ref = 1; t_jref = true; } ~JRef() { s_nat_ref = 0; t_jref = false; } };
