@@ -873,10 +873,17 @@ extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wra
             nid, e->name?e->name:"?", rv); } } }
 }
 
-/* Populated by the generated registration unit (gen_hle_nids.py). Weak so a
- * build without it still links (no HLE registered -> imports log + return 0). */
+/* Populated by the generated registration unit (gen_hle_nids.py). A build without it
+ * still links (no HLE registered -> imports log + return 0). With MSVC linking this is
+ * not a weak definition: older clang-cl (15) makes lld-link report it as a duplicate. */
+#ifdef _MSC_VER
+extern "C" void ppu_hle_register_all(void);
+extern "C" __attribute__((used)) void ppu_hle_register_none(void) {}
+#pragma comment(linker, "/alternatename:ppu_hle_register_all=ppu_hle_register_none")
+#else
 extern "C" void ppu_hle_register_all(void) __attribute__((weak));
 extern "C" void ppu_hle_register_all(void) {}
+#endif
 
 extern "C" void ppu_hle_init(void)
 {
