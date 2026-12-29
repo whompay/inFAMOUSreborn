@@ -26,13 +26,16 @@ its data files are not included here; the patches quote parts of its translated 
   Quality and about 100 fps with DLAA at the same plaza.
 - **Low Latency** setting (Settings, Video): the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on
   cards that have it. Pictures are also shown as soon as they are finished, no longer up to one frame late.
-- **Even frame pacing** with a frame rate limit, also while the camera turns, and a frame time graph drawn as a line (F1).
+- **Even frame pacing** with a frame rate limit, also while the camera turns, and a frame time graph drawn as a line on a
+  fixed scale (F1 twice).
 - **Fewer stutters** while the city loads in and on fast rides along the train tracks. Shaders are prepared before the game
   starts, now also those of areas and enemies you have not met yet.
 - **More of the city in full detail** (Detailed City Blocks, under Settings, Graphics). The original keeps the 8 nearest blocks
   in full detail and shows blurry stand-ins behind them; up to 16 are possible now. It costs frame rate, most of all from
   high up.
-- **Skip Covered Scenery**: scenery that stands fully behind buildings is not drawn. On by default.
+- **Skip Covered Scenery**: scenery that stands fully behind buildings is not drawn, which raises the frame rate when the CPU
+  is the limit. How much depends on the view and your settings. On by default. It still needs more testing, so switch it
+  off if you have problems (Settings, Graphics).
 - **Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
   crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall at high frame rates,
   shadows of whole buildings flickering at long draw distances, the picture standing still for seconds in very busy
@@ -50,7 +53,7 @@ its data files are not included here; the patches quote parts of its translated 
   ([see below](#picture-mods-optional)).
 - **Saving and loading inside the game's own menu** instead of a Windows box: choose a save to write over or make a new one,
   load or delete one, with the autosave on top. Stay on a save for a second to see its details, such as dead drops, blast
-  shards and stunts.
+  shards and stunts. Starting a New Game from the pause menu still shows a box over the game to confirm the save.
 - **Mods and saves in the launcher:** add mods and switch them before you play, back up saves and go back to an earlier one.
 - **Options:** shadow quality and distance, distance blur, detail distances, buffering, graphics memory (as needed or
   reserved), frame rate limits up to 240, controller dead zones and camera acceleration, skip intro, FSR 1.0 (built in).
@@ -59,13 +62,13 @@ its data files are not included here; the patches quote parts of its translated 
   and FSR too, but the files have to be added by hand; this version also makes DLSS work better in areas without power.
 - **Graphics settings apply while you play.** The menu moves to the side, so you can see the change right away.
 
-**This is a test version, and the whole game has not been tested yet.** So far the story up to mission 16 and most of
-the side missions on the first island have been completed, and only on an Evil playthrough. Later missions and a Good
-playthrough may have unknown problems. If you find one, please report it
+**This is a test version, and the whole game has not been tested yet.** So far the story up to the
+second island and all of the side missions on the first island have been completed on an Evil playthrough. Later missions
+may have unknown problems, and a Good playthrough has not been verified yet. If you find a problem, please report it
 [here](https://github.com/dombom645/inFAMOUSreborn-tuned/issues) and say which mission you were in.
 
 Known problems: the game froze once in a long session, and once the graphics card stopped responding while the pause menu was
-open. Neither cause has been found.
+open. Neither cause has been found or reproduced.
 
 ## Install
 
@@ -168,7 +171,8 @@ and Player Model (play as Zeke, Trish, Kessler, Alden or John). Set `TRAINER=0`
 to turn it off.
 
 **F12** opens the settings while you play, without the pause menu. **F1** shows the frame rate, a second press shows
-details (a graph of the frame times, the slowest 1% and 0.1%, graphics card and CPU use) and a third press hides it.
+details (a graph of the frame times, the slowest 1% and 0.1%, graphics card, graphics memory and CPU use) and a third press
+hides it. If the frame rate often drops for a moment, try **Graphics Memory** on Reserved (Settings, Graphics).
 **F11** switches full screen. **F3** to **F9** are test keys that are still active:
 F4, F5, F6 and F8 change how the city is drawn, and F3, F7 and F9 write test recordings into the game folder. If part
 of the city disappears after pressing **F4**, press it twice more.
@@ -263,7 +267,8 @@ inside). Then click **Repair** on the launcher's **Updates** page.
   contributors (see [ps3recomp/CONTRIBUTORS.md](ps3recomp/CONTRIBUTORS.md)).
 - [RPCS3](https://rpcs3.net), used to decrypt the game executable.
 - [Drakfix](https://github.com/Drakfix), who found that the graphics code reserved far more room than it used at long draw distances, and that
-  the game runs out of room for its drawing commands there.
+  the game runs out of room for its drawing commands there, and who fixed skipped cutscenes on the US disc, green or wrong
+  textures on some starts, and Setup adding missing parts to Visual Studio 2022.
 - The controller icons use the font [Libre Franklin](https://github.com/googlefonts/Libre-Franklin) (SIL Open Font License,
   [text](infamous-recomp/tools/fonts/OFL.txt)).
 - DLSS is technology of NVIDIA, FSR of AMD. Neither company is connected with this project.
