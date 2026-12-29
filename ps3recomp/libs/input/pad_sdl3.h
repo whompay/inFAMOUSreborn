@@ -32,11 +32,11 @@ typedef struct PadSdlPad {
     int      kind;                 /* PAD_KIND_* */
 } PadSdlPad;
 
-/* Host poll thread only: SDL init on first call, hot-plug, state, rumble and light bar. */
+/* The SDL thread only (cellPad.c): SDL init on first call, hot-plug, state, rumble and light bar. */
 void pad_sdl3_update(void);
 /* Any thread: the latest state of the open gamepads in connection order; returns how many. */
 int  pad_sdl3_get(PadSdlPad* out, int max);
-/* Any thread: PS3 actuator values for gamepad <index> (as returned by pad_sdl3_get); applied by the poll thread. */
+/* Any thread: PS3 actuator values for gamepad <index> (as returned by pad_sdl3_get); applied by the SDL thread. */
 void pad_sdl3_rumble(int index, uint8_t small_motor, uint8_t large_motor);
 /* PAD_RUMBLE=0 */
 int  pad_rumble_enabled(void);

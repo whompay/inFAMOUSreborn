@@ -1157,16 +1157,26 @@ static DWORD WINAPI pad_thread_main(LPVOID arg)
     (void)arg;
     InterlockedExchange(&s_pad_thread_live, 1);   /* v179 */
     while (s_pad_thread_run) {
-#ifdef PS3RECOMP_SDL3
-        pad_sdl3_update();   /* SDL3 gamepads: every SDL call happens on this thread */
-#endif
         pad_poll_backend_do();
         Sleep(PAD_POLL_INTERVAL_MS);
     }
     return 0;
 }
+#ifdef PS3RECOMP_SDL3
+/* SDL3 gamepads: every SDL call happens on this thread. It has its own because SDL_Init can take long (30 s on a PC where Windows was
+ * slow to answer about its devices). On the poll thread that meant no controller, keyboard or mouse until it was done. Runs until the game ends. */
+static DWORD WINAPI pad_sdl3_thread_main(LPVOID arg)
+{
+    (void)arg;
+    for (;;) { pad_sdl3_update(); Sleep(PAD_POLL_INTERVAL_MS); }
+}
+#endif
 static void pad_thread_start(void)
 {
+#ifdef PS3RECOMP_SDL3
+    { static int started = 0;
+      if (!started && !getenv("PAD_NO_THREAD")) { started = 1; HANDLE t = CreateThread(NULL, 0, pad_sdl3_thread_main, NULL, 0, NULL); if (t) CloseHandle(t); } }
+#endif
     if (s_pad_thread || getenv("PAD_NO_THREAD")) return;
     s_pad_thread_run = 1;
     s_pad_thread = CreateThread(NULL, 0, pad_thread_main, NULL, 0, NULL);
