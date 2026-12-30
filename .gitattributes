@@ -1,7 +1,9 @@
 * text=auto
-*.bat text eol=crlf
-*.cmd text eol=crlf
-*.ps1 text eol=crlf
+# Stored with CRLF and never converted: GitHub's zip must match the blob hashes, or players' updates stop with
+# "arrived damaged" (eol=crlf converts files in the zip).
+*.bat -text
+*.cmd -text
+*.ps1 -text
 # Applied to the generated files byte for byte: keep them exactly as written
 installer/patches/** -text
 installer/base-patches/** -text
