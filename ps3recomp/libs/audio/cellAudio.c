@@ -16,6 +16,7 @@
 /* local: 1 = normal; the overlay turns it down while a skipped comic fades out (rsx_ui_overlay.c skip_tick) */
 volatile float g_audio_fade = 1.0f;
 #include "cellAudio.h"
+#include "audio_limiter.h"
 #include "../../runtime/ppu/ppu_memory.h"   /* vm_base, vm_read64, vm_write32 */
 #include <stdio.h>
 #include <string.h>
@@ -721,6 +722,17 @@ static int audio_ports_ready(void)
 static unsigned long long s_n_clip, s_n_clip_blk;
 volatile unsigned long long g_audio_wav_blk;   /* v249: blocks written to AUDIO_WAV so far (256 stereo frames each) */
 static float s_clip_peak, s_port_peak[CELL_AUDIO_PORT_MAX];
+/* AUDIO_LIMITER (default 1; 0 = cut loud peaks off, as before): see audio_limiter.h */
+static AudioLimiter s_lim;
+static unsigned long long s_n_lim_blk;
+static float s_lim_low = 1.0f;
+static int audio_limiter_on(void)
+{
+    static int v = -1;
+    if (v < 0) { const char* e = getenv("AUDIO_LIMITER"); v = (e && *e == '0') ? 0 : 1;
+                 fprintf(stderr, "[audio] limiter for loud scenes %s (AUDIO_LIMITER)%c", v ? "ON" : "off", 10); }
+    return v;
+}
 /* Mix one block from all active ports into s_mix_buffer (stereo float) */
 static void audio_mix_one_block(void)
 {
@@ -1002,10 +1014,16 @@ static void audio_mix_one_block(void)
 
     mutex_unlock(&s_audio_mutex);
 
+    for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) { const float a = fabsf(s_mix_buffer[i]); if (a > s_clip_peak) s_clip_peak = a; }
+    if (audio_limiter_on()) {
+        const float low = audio_limiter_run(&s_lim, s_mix_buffer, CELL_AUDIO_BLOCK_SAMPLES);
+        if (low < 1.0f) s_n_lim_blk++;
+        if (low < s_lim_low) s_lim_low = low;
+    }
+
     /* Clip to [-1.0, 1.0] */
     { unsigned nc = 0;
       for (u32 i = 0; i < CELL_AUDIO_BLOCK_SAMPLES * 2; i++) {
-        const float a = fabsf(s_mix_buffer[i]); if (a > s_clip_peak) s_clip_peak = a;
         if (s_mix_buffer[i] > 1.0f) { s_mix_buffer[i] = 1.0f; nc++; }
         if (s_mix_buffer[i] < -1.0f) { s_mix_buffer[i] = -1.0f; nc++; }
       }
@@ -1424,12 +1442,12 @@ static void audio_mix_loop_paced(void)
                       n_blocks / sec, n_blocks ? 100.0 * n_silent / n_blocks : 0.0,
                       s_n_pads, s_n_drops, n_skips, s_fifo_w - s_fifo_r, audio_backend_queued(),
                       s_n_late_waits, s_late_wait_us / 1000, s_n_late_gaps, s_n_plc_conceal, s_n_plc_fadein, s_n_stall, s_n_stall_giveup, s_sent, n_eager, g_abx);
-              fprintf(stderr, "[audio-clip] v249 clipped samples %llu in %llu blocks (%.1f%% of blocks), mix peak %.2f before the clamp, port peaks %.2f %.2f%c",
-                      s_n_clip, s_n_clip_blk, n_blocks ? 100.0 * s_n_clip_blk / n_blocks : 0.0, s_clip_peak, s_port_peak[0], s_port_peak[1], 10);
+              fprintf(stderr, "[audio-clip] v249 clipped samples %llu in %llu blocks (%.1f%% of blocks), mix peak %.2f before the clamp, port peaks %.2f %.2f, limiter: %llu blocks, lowest volume %.2f%c",
+                      s_n_clip, s_n_clip_blk, n_blocks ? 100.0 * s_n_clip_blk / n_blocks : 0.0, s_clip_peak, s_port_peak[0], s_port_peak[1], s_n_lim_blk, s_lim_low, 10);
               fprintf(stderr, "[audio-batch] blocks the game planned per pass: 0:%u 1:%u 2:%u 3:%u 4:%u 5:%u 6+:%u (even %d)%c",
                       s_batch[0], s_batch[1], s_batch[2], s_batch[3], s_batch[4], s_batch[5], s_batch[6], even, 10);
               memset(s_batch, 0, sizeof s_batch);
-              s_n_clip = s_n_clip_blk = 0; s_clip_peak = 0; for (int q = 0; q < CELL_AUDIO_PORT_MAX; q++) s_port_peak[q] = 0;
+              s_n_clip = s_n_clip_blk = s_n_lim_blk = 0; s_clip_peak = 0; s_lim_low = 1.0f; for (int q = 0; q < CELL_AUDIO_PORT_MAX; q++) s_port_peak[q] = 0;
               if (audio_stretch_on())
                   fprintf(stderr, "[audio-stretch] %llu steps, %llu stretched, +%.0f ms added, avg r %.3f, max r %.2f\n",
                           s_st_steps, s_st_sx_steps, s_st_added * 1000.0 / CELL_AUDIO_SAMPLE_RATE,
