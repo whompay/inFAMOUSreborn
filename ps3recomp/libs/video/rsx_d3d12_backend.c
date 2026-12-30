@@ -1337,6 +1337,19 @@ static u32 samp_border_bits(u32 argb)
     if (((argb >> 24) & 0xFFu) >= 0x80u) k |= 1u << 30;   /* A */
     return k;
 }
+/* Movies: the three 8-bit planes of a movie use border mode. On the PS3 every movie pixel fell on one pixel of the screen, so
+ * the border colour never showed. In a larger picture the outermost pixels lie less than half a movie pixel from the edge, and the
+ * filter mixed the border colour into brightness and colour: a pink frame around every movie. The planes now repeat their own last
+ * pixel there. MOVIE_EDGE=0 = as before. */
+static u32 samp_movie_edge(u32 key)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("MOVIE_EDGE"); on = !(e && *e == '0'); }
+    if (!on) return key;
+    int hit = 0;
+    for (u32 at = 4; at <= 8; at += 4) if (((key >> at) & 0xFu) == 4u) { key = (key & ~(0xFu << at)) | (3u << at); hit = 1; }
+    return hit && ((key >> 12) & 0xFu) != 4u ? key & ~(0xFu << 27) : key;   /* no border left: its colour does not count */
+}
 static D3D12_TEXTURE_ADDRESS_MODE samp_addr(u32 w)
 {
     switch (w) {
@@ -19233,6 +19246,11 @@ static void d3d12_bind_texture(void* ud, u32 unit, const rsx_texture_state* tex)
     if (unit < RSX_D3D_TEX_UNITS)   /* guest filter/wrap -> sampler key (SAMP_GUEST) */
         BC->cur_texs[unit].samp = samp_key_from_regs(tex->filter, tex->address, tex->control0)
                                   | samp_border_bits(tex->border_color);   /* v154 */
+    if (unit < RSX_D3D_TEX_UNITS && base_fmt == 0x81) {
+        const u32 k = BC->cur_texs[unit].samp, m = samp_movie_edge(k); static int said = 0;
+        if (m != k && !said) { said = 1; fprintf(stderr, "[MOVIE] edge: the picture's own last pixel instead of border colour 0x%08X (MOVIE_EDGE=0 = off)%c", tex->border_color, 10); }
+        BC->cur_texs[unit].samp = m;
+    }
     /* Formats the VP path does not take leave cur_texs[unit] holding the PREVIOUS
      * texture (stale binding). Log each such format once so a title's missing
      * formats are visible (2026-10-04 v27, in-game texture investigation). */
