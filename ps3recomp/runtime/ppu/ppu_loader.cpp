@@ -968,6 +968,10 @@ extern "C" int g_resv_store_active = -1;   /* -1 uninit, 0 off, 1 on */
 extern "C" void ppu_resv_register(ppu_context* c)
 {
     if (g_resv_store_active < 0) g_resv_store_active = getenv("PPU_RESV_STORE") ? 1 : 0;
+    long n = g_resv_ctx_n;
+    if (n > PPU_RESV_MAX) n = PPU_RESV_MAX;
+    for (long k = 0; k < n; k++)
+        if (g_resv_ctxs[k] == c) return;
     long i = _InterlockedExchangeAdd(&g_resv_ctx_n, 1);
     if (i < PPU_RESV_MAX) g_resv_ctxs[i] = c;
 }
