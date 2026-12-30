@@ -6,7 +6,7 @@
  * physical controllers it is virtualising (SDL_GAMECONTROLLER_IGNORE_DEVICES), so a game started from Steam does not
  * read a controller twice either.
  *
- * All SDL calls happen on cellPad's host poll thread (pad_sdl3_update); the guest side only reads a snapshot and
+ * All SDL calls happen on a thread of their own in cellPad.c (pad_sdl3_update); the others only read a snapshot and
  * leaves rumble requests, which that thread applies. */
 /* v243K (from PR #25). Built only when ps3recomp/CMakeLists.txt finds ../sdl3, which adds the SDL3 headers and defines PS3RECOMP_SDL3. The port's
  * CMakeLists globs libs/input/*.c, so after an update that restores the upstream CMakeLists (hook gone) this file
@@ -52,7 +52,7 @@ typedef struct {
     int kind;                    /* PAD_KIND_* */
 } OpenPad;
 
-static int s_state = 0;                  /* 0 not started, 1 running, -1 off / failed */
+static volatile LONG s_state = 0;        /* 0 not started, 1 running, -1 off / failed */
 static OpenPad s_open[MAXPADS];
 static int s_nopen = 0;
 static CRITICAL_SECTION s_lock;
@@ -240,7 +240,11 @@ void pad_sdl3_update(void)
     static unsigned long long next_scan = 0;
     if (s_state == 0) {
         InitializeCriticalSection(&s_lock);
-        s_state = start() ? 1 : -1;
+        const ULONGLONG t0 = GetTickCount64();
+        const int ok = start();
+        const ULONGLONG ms = GetTickCount64() - t0;
+        if (ms > 1000) { printf("[cellPad] SDL3 took %.1f s to start\n", (double)ms / 1000.0); fflush(stdout); }
+        InterlockedExchange(&s_state, ok ? 1 : -1);   /* from here on others may use the lock */
     }
     if (s_state < 0) return;
     p_SDL_UpdateGamepads();
