@@ -5148,11 +5148,22 @@ static int fp_shadow_rewrite(char* hlsl, size_t cap, u32 shkey)
  * (sRGB -> linear on R,G,B). Neither was emulated: normals stayed in 0..1 and albedo was
  * treated as linear -> flat, washed-out, too-bright lighting. Per draw a 2-bit mode per
  * unit 0-7 (bit0 expand, bit1 sRGB) rides in the PSO key (exp32 bits 8-23). */
-static const char s_txf_fn[] =
-    "float4 rsx_txf(float4 c, int m) {\n"
-    "  if (m & 2) c.rgb = (c.rgb <= 0.04045) ? c.rgb / 12.92 : pow(max((c.rgb + 0.055) / 1.055, 0.0), 2.4);\n"
-    "  if (m & 1) c.rgb = c.rgb * 2.0 - 1.0;   /* v93: RGB only -- alpha carries material/gloss data in 0..1 */\n"
-    "  return c;\n}\n";
+#define TXF_FN(expand) \
+    "float4 rsx_txf(float4 c, int m) {\n" \
+    "  if (m & 2) c.rgb = (c.rgb <= 0.04045) ? c.rgb / 12.92 : pow(max((c.rgb + 0.055) / 1.055, 0.0), 2.4);\n" \
+    "  if (m & 1) " expand "\n" \
+    "  return c;\n}\n"
+/* TEX_XF_ALPHA (default 1; 0 = the old, brighter look): the PS3 expands all four channels. The G-buffer normal's alpha is
+ * how much ambient light a surface gets, and the light programs undo the expand with a * 0.5 + 0.5. With RGB only (v93)
+ * that made 0.24 into 0.62, so everything in shade was about 2.6 times too bright (compared with RPCS3). */
+static const char* txf_fn(void)
+{
+    static const char* fn = NULL;
+    if (!fn) { const char* e = getenv("TEX_XF_ALPHA"); const int on = (e && *e == '0') ? 0 : 1;
+               fn = on ? TXF_FN("c = c * 2.0 - 1.0;") : TXF_FN("c.rgb = c.rgb * 2.0 - 1.0;");
+               fprintf(stderr, "[TEX_XF] the unsigned remap covers alpha too (TEX_XF_ALPHA) %s%c", on ? "ON" : "off", 10); }
+    return fn;
+}
 static int tex_xf_on(void)
 {
     static int v = -1;
@@ -5194,10 +5205,11 @@ static int fp_txf_rewrite(char* hlsl, size_t cap, u32 texk)
         }
     }
     if (patched) {
-        const size_t fl = sizeof(s_txf_fn) - 1, used = strlen(hlsl);
+        const char* fn = txf_fn();
+        const size_t fl = strlen(fn), used = strlen(hlsl);
         if (used + fl + 1 > cap) return -1;
         memmove(hlsl + fl, hlsl, used + 1);
-        memcpy(hlsl, s_txf_fn, fl);
+        memcpy(hlsl, fn, fl);
     }
     return patched;
 }
@@ -11703,7 +11715,7 @@ static PrepJob* prep_kick(void)
     }
     const u32 n = s_d3d.draw_count < MAX_DRAWS ? s_d3d.draw_count : MAX_DRAWS;
     if (!cfg || !n || s_bis_active) return NULL;
-    (void)tex_xf_on();                         /* its lazy set-up here, not in a worker */
+    (void)tex_xf_on(); (void)txf_fn();                         /* its lazy set-up here, not in a worker */
     PrepJob* const j = &s_pj[s_d3d.vp_parity];
     prep_drain(j);
     if (++gen == 0) gen = 1;
