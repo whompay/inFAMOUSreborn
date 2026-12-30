@@ -72,6 +72,7 @@ void     ppu_fs_register(void);               /* cellFs over the real game direc
 void     lv2_init_syscalls(void);             /* the lv2 syscall table */
 void     cmd_room_init(void);                 /* main_cmds.h: more room for drawing commands */
 void     world_init(void);                    /* main_native.cpp: rewrites that only pointers call */
+void     sound_fade_init(void);               /* main_fade.h: slow volume fades at high frame rates */
 int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
 
 /* This project's own: load whatever real system PRX modules the title needs
@@ -1043,6 +1044,7 @@ int main(int argc, char** argv)
     lv2_init_syscalls();     /* the lv2 syscall table */
     cmd_room_init();         /* main_cmds.h */
     world_init();
+    sound_fade_init();       /* main_fade.h */
 
     { const int r = ppu_replay_main(); if (r) { fflush(stdout); PGO_SAVE(); ExitProcess((UINT)(r - 1)); } }   /* PPU_REPLAY: offline test of rewritten game functions */
 

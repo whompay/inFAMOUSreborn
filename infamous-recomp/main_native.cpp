@@ -467,6 +467,7 @@ extern "C" { extern volatile int g_lab_far; }
 #include "main_world.h"
 #include "main_world2.h"
 #include "main_sound.h"
+#include "main_fade.h"
 #include "main_cmds.h"
 #include "main_blocks.h"
 
