@@ -163,6 +163,7 @@ static void pd_run(SdWalk* w, u32 ea, u32 n)
     if (s_sd_from_draws && !s_tww_ref) return;
     for (u32 k = ea >> 12; k <= (ea + n - 1u) >> 12; k++) {
         if (w->flag == 2) { ls_del(&s_pd_l, w->ent, k); continue; }
+        if (w->flag == 3) { ls_sweep(&s_pd_l, k, w->ent & PD_MESH_LINK ? s_pd_mesh[w->ent & ~PD_MESH_LINK].died : s_pd_died[w->ent], g_sd_tick); continue; }
         ls_add(&s_pd_l, w->ent, k);
         const u32 a = ea >> 7 > k << 5 ? ea >> 7 : k << 5, b = (ea + n - 1u) >> 7 < (k << 5 | 31u) ? (ea + n - 1u) >> 7 : k << 5 | 31u;
         texsf_flag_lines(a, b);
@@ -193,20 +194,22 @@ static u64 pd_esource(u32 i, const PdEnt* e, int flag)
     return w.h;
 }
 /* gone: the links, the place and the number are free again after AR_KEEP frames (sd_reap); a mesh goes with its last object */
-static void pd_drop(u32 i) { g_pd_ent[i].dead = 1; s_pd_dq[s_pd_dqh++ & (PD_ENTS - 1u)] = i; s_pd_died[i] = g_sd_tick; }
-static void pd_mdrop(PdMesh* m) { if (m->dead) return; m->dead = 1; m->died = g_sd_tick; s_pd_mq[s_pd_mqh++ & (PD_MESHES - 1u)] = (u32)(m - s_pd_mesh); }
+static void pd_drop(u32 i) { g_pd_ent[i].dead = 1; ls_gone(&s_pd_l, i, 1); s_pd_dq[s_pd_dqh++ & (PD_ENTS - 1u)] = i; s_pd_died[i] = g_sd_tick; }
+static void pd_mdrop(PdMesh* m) { if (m->dead) return; m->dead = 1; m->died = g_sd_tick; ls_gone(&s_pd_l, (u32)(m - s_pd_mesh) | PD_MESH_LINK, 1); s_pd_mq[s_pd_mqh++ & (PD_MESHES - 1u)] = (u32)(m - s_pd_mesh); }
 static void pd_reap(void)
 {
-    for (u32 n = 0; n < 96u && s_pd_dqt != s_pd_dqh; n++) {
+    const int all = s_pd_dqh - s_pd_dqt > 32768u; s_pd_l.walked = 0;
+    for (u32 n = 0; n < 96u && s_pd_dqt != s_pd_dqh && (s_pd_l.walked < LS_WALK || all); n++) {
         const u32 i = s_pd_dq[s_pd_dqt & (PD_ENTS - 1u)]; PdEnt* const e = &g_pd_ent[i]; if (g_sd_tick - s_pd_died[i] < AR_KEEP) break;
-        s_pd_dqt++; pd_esource(i, e, 2);
+        s_pd_dqt++; pd_esource(i, e, 3); ls_gone(&s_pd_l, i, 0);
         PdMesh* const m = &s_pd_mesh[e->mesh_id]; for (u32* p = &m->ents; *p; p = &g_pd_ent[*p].next) if (*p == i) { *p = e->next; break; }
         if (!m->ents) pd_mdrop(m);
         e->hash = 0; s_pd_free[s_pd_nfree++] = i;
     }
-    for (u32 n = 0; n < 48u && s_pd_mqt != s_pd_mqh; n++) {
+    s_pd_l.walked /= 2u;                                    /* at least half as much for the meshes */
+    for (u32 n = 0; n < 48u && s_pd_mqt != s_pd_mqh && (s_pd_l.walked < LS_WALK || all); n++) {
         const u32 id = s_pd_mq[s_pd_mqt & (PD_MESHES - 1u)]; PdMesh* const m = &s_pd_mesh[id]; if (m->ents || g_sd_tick - m->died < AR_KEEP) return;
-        s_pd_mqt++; pd_msource(id, m, 2); ar_free(&s_pd_v, m->va, m->vb); ar_free(&s_pd_i, m->ia, m->ib);
+        s_pd_mqt++; pd_msource(id, m, 3); ls_gone(&s_pd_l, id | PD_MESH_LINK, 0); ar_free(&s_pd_v, m->va, m->vb); ar_free(&s_pd_i, m->ia, m->ib);
         for (u32 h = (u32)(m->key >> 40) & (PD_MTAB - 1u), k = 0; k < 64 && s_pd_mtab[h]; k++, h = (h + 1u) & (PD_MTAB - 1u)) if (s_pd_mtab[h] == id) {
             s_pd_mtab[h] = PD_MTOMB; for (; s_pd_mtab[h] == PD_MTOMB && !s_pd_mtab[(h + 1u) & (PD_MTAB - 1u)]; h = (h - 1u) & (PD_MTAB - 1u)) s_pd_mtab[h] = 0; break; }
         m->key = m->hash = 0; s_pd_mfr[s_pd_mfree++] = id;

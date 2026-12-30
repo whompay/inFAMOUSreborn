@@ -32,10 +32,11 @@ static int s_sd_from_draws, s_sd_check, s_sd_ab, s_sd_back; static u32 s_sd_rep 
 static u32 s_sd_nent = 1, s_sd_ncopy, s_sd_mapgen, s_sd_nfree, s_sd_dqh, s_sd_dqt, s_sd_ring[3];   /* entries ever used; meshes copied; given back; the dead waiting (sd_reap) */
 static u32 *s_sd_free, *s_sd_dq, *s_sd_died, *s_sd_msh;     /* free entries, dead ones in order, their frame, an entry's mesh + 1 */
 /* which entries stand on a page: lists of links, given back when an entry goes. pos: the page's place in pgs */
+#define LS_ENTS (1u << 20)                                  /* numbers of entries; meshes (bit 31) stand behind them */
 typedef struct { u32 ent, next; } SdLink;
-typedef struct { SdLink* link; u32 *head, *pgs, *pos; u32 nlink, npg, lfree, nfree; } LinkSet;
+typedef struct { SdLink* link; u32 *head, *pgs, *pos; u32 nlink, npg, lfree, nfree; u32 *swept, walked; u64* gone; } LinkSet;   /* swept, walked, gone: ls_sweep */
 static LinkSet s_sd_l;
-static int ls_make(LinkSet* L) { L->link = (SdLink*)malloc(SD_LINKS * sizeof(SdLink)); L->head = (u32*)calloc(1u << 20, 4); L->pgs = (u32*)malloc(4u << 20); L->pos = (u32*)calloc(1u << 20, 4); L->nlink = 1; return L->link && L->head && L->pgs && L->pos; }
+static int ls_make(LinkSet* L) { L->link = (SdLink*)malloc(SD_LINKS * sizeof(SdLink)); L->head = (u32*)calloc(1u << 20, 4); L->pgs = (u32*)malloc(4u << 20); L->pos = (u32*)calloc(1u << 20, 4); L->nlink = 1; L->swept = (u32*)calloc(1u << 20, 4); L->gone = (u64*)calloc(LS_ENTS / 32u, 8); return L->link && L->head && L->pgs && L->pos && L->swept && L->gone; }
 static int ls_room(const LinkSet* L) { return L->nfree + (SD_LINKS - L->nlink) > 8192u; }   /* the largest mesh covers ~4,000 pages */
 static void ls_ref(u32 k, int on) { if (!s_tww_ref) return; if (on) { if (s_tww_ref[k]++ == 0) s_tww_bits[k >> 6] |= 1ull << (k & 63); } else if (--s_tww_ref[k] == 0) { s_tww_bits[k >> 6] &= ~(1ull << (k & 63)); texsf_flag_page(k, 0); } }
 static void ls_add(LinkSet* L, u32 ent, u32 k)
@@ -51,7 +52,22 @@ static void ls_del(LinkSet* L, u32 ent, u32 k)
     while (*p) { const u32 x = *p; if (L->link[x].ent != ent) { p = &L->link[x].next; continue; } *p = L->link[x].next; L->link[x].next = L->lfree; L->lfree = x; L->nfree++; }
     if (!L->head[k]) { const u32 q = L->pos[k], z = L->pgs[--L->npg]; L->pgs[q] = z; L->pos[z] = q; ls_ref(k, 0); }
 }
-static void ls_clear(LinkSet* L) { for (u32 k = 0; k < L->npg; k++) { L->head[L->pgs[k]] = 0; ls_ref(L->pgs[k], 0); } L->npg = 0; L->nlink = 1; L->lfree = L->nfree = 0; }
+/* Thousands of entries go at once when a city block is unloaded, and many of them stand on the same pages. Looking for each one on each of its
+ * pages took 5 ms a frame. Instead an entry is marked when it dies (ls_gone 1), and the first of them that is given back takes the links of all
+ * marked ones off the page. swept = the frame of that: whoever died before it has no link there any more. */
+#define LS_WALK 6000u                                       /* links looked at per frame, then the rest waits for the next one */
+static u32 ls_num(u32 ent) { return (ent & (LS_ENTS - 1u)) | (ent >> 31) * LS_ENTS; }
+static void ls_gone(LinkSet* L, u32 ent, int on) { const u32 q = ls_num(ent); if (on) L->gone[q >> 6] |= 1ull << (q & 63); else L->gone[q >> 6] &= ~(1ull << (q & 63)); }
+static void ls_sweep(LinkSet* L, u32 k, u32 died, u32 tick)
+{
+    if (L->swept[k] > died) return;
+    L->swept[k] = tick; u32* p = &L->head[k]; if (!*p) return;
+    SdLink* const l = L->link; const u64* const g = L->gone; u32 lf = L->lfree, nf = 0, nw = 0;
+    while (*p) { nw++; const u32 x = *p, q = ls_num(l[x].ent); if (!(g[q >> 6] >> (q & 63) & 1)) { p = &l[x].next; continue; } *p = l[x].next; l[x].next = lf; lf = x; nf++; }
+    L->lfree = lf; L->nfree += nf; L->walked += nw;
+    if (!L->head[k]) { const u32 q = L->pos[k], z = L->pgs[--L->npg]; L->pgs[q] = z; L->pos[z] = q; ls_ref(k, 0); }
+}
+static void ls_clear(LinkSet* L) { for (u32 k = 0; k < L->npg; k++) { L->head[L->pgs[k]] = 0; ls_ref(L->pgs[k], 0); } L->npg = 0; L->nlink = 1; L->lfree = L->nfree = 0; memset(L->gone, 0, LS_ENTS / 4u); }
 typedef struct { u64 key; u32 vbase, ifirst, refs, va, vb, ia, ib; } SdMesh;      /* key 0 empty, 2 given back */
 #define SD_MESHES 262144u
 static SdMesh* s_sd_mesh;
@@ -235,7 +251,7 @@ static void sd_run(SdWalk* w, u32 ea, u32 n)
     if (!w->flag) { w->h = vc_hash_bytes(vm_base + ea, n, w->h); return; }
     if (s_sd_from_draws && !s_tww_ref) return;
     for (u32 k = ea >> 12; k <= (ea + n - 1u) >> 12; k++) {
-        if (w->flag == 2) { ls_del(&s_sd_l, w->ent, k); continue; }
+        if (w->flag == 2) { ls_sweep(&s_sd_l, k, s_sd_died[w->ent], g_sd_tick); continue; }
         ls_add(&s_sd_l, w->ent, k);
         const u32 a = ea >> 7 > k << 5 ? ea >> 7 : k << 5, b = (ea + n - 1u) >> 7 < (k << 5 | 31u) ? (ea + n - 1u) >> 7 : k << 5 | 31u;
         texsf_flag_lines(a, b);
@@ -261,12 +277,13 @@ static int sd_ea_ok(u32 ea, u32 n) { extern uint8_t g_vm_page_bitmap[]; return e
 static u32 s_sd_upn;                                        /* staging bytes used this frame */
 /* an entry that will not be used (any more): its links, its mesh and its number are free again after AR_KEEP frames, when no list
  * and no picture under way names it */
-static void sd_drop(u32 i) { g_sd_ent[i].dead = 1; s_sd_dq[s_sd_dqh++ & (SD_ENTS - 1u)] = i; s_sd_died[i] = g_sd_tick; }
+static void sd_drop(u32 i) { g_sd_ent[i].dead = 1; ls_gone(&s_sd_l, i, 1); s_sd_dq[s_sd_dqh++ & (SD_ENTS - 1u)] = i; s_sd_died[i] = g_sd_tick; }
 static void sd_reap(void)
 {
-    for (u32 n = 0; n < 96u && s_sd_dqt != s_sd_dqh; n++) {
+    const int all = s_sd_dqh - s_sd_dqt > 32768u; s_sd_l.walked = 0;
+    for (u32 n = 0; n < 96u && s_sd_dqt != s_sd_dqh && (s_sd_l.walked < LS_WALK || all); n++) {
         const u32 i = s_sd_dq[s_sd_dqt & (SD_ENTS - 1u)]; if (g_sd_tick - s_sd_died[i] < AR_KEEP) return;
-        s_sd_dqt++; sd_source(i, &g_sd_ent[i], 2);
+        s_sd_dqt++; sd_source(i, &g_sd_ent[i], 2); ls_gone(&s_sd_l, i, 0);
         const u32 q = s_sd_msh[i]; s_sd_msh[i] = 0;
         if (q) { SdMesh* const m = &s_sd_mesh[q - 1u];
             if (--m->refs == 0) { ar_free(&s_sd_v, m->va, m->vb); ar_free(&s_sd_i, m->ia, m->ib); m->key = 2;

@@ -636,6 +636,13 @@ fn cmd_update(s: &Session) -> Result<()> {
         util::heading("Downloading the update");
         util::write_file(&pending_marker, plan.commit.as_bytes())?;
         update::apply(&s.root, &remote, &plan, &mut |l| util::info(&l))?;
+        // The list of files made on this PC came from the old version, and it holds back new
+        // hand-written files in those folders: ask again with the list that has just arrived.
+        let m = Manifest::load(&s.installer_dir.join("infamous.toml"))?;
+        let rest = update::plan(&s.root, &m, &remote)?;
+        if !rest.is_empty() && rest.commit == plan.commit {
+            update::apply(&s.root, &remote, &rest, &mut |l| util::info(&l))?;
+        }
         util::info(&format!("Files updated to version {short}."));
     } else {
         util::info(

@@ -15,6 +15,7 @@
 #define PI_FILE 20    /* pictures in the file */
 #define PI_CROSS 19   /* the black cross behind the HUD's four buttons, ours is empty; setting PAD_CROSS (0 hidden, 1 shown) */
 #define PI_LEV  6
+#define PI_ATS  64    /* places in the game's memory that hold one of the pictures */
 #define PI_GLOW 12    /* the yellow frame of a prompt; before it its plates L2, L1, R1, after it the same
                        * frame for each of them, then the plates without their black outline: the frame goes there (pi_var) */
 typedef struct { u32 w, h, csum, W, H, nlev; u64 fnv; u32 lofs[PI_LEV]; } PiPic;
@@ -58,9 +59,49 @@ bad:
 }
 static DWORD WINAPI pi_thread(LPVOID a);
 static int pi_set_by_name(const char* v) { for (int i = 0; i < s_pi_nset; i++) if (!_stricmp(v, s_pi_set[i].name)) return i; return -1; }
+/* MAP ICONS: the symbols of the map and minimap (missions, clinics, enemies, bolt, search area, the minimap's ring) are 16x16 to 128x128.
+ * assets/map_icons.bin (tools/make_map_icons.py) has them drawn again, 4 to 16 times as large, no game data in it; one set for
+ * everybody. Same way as above: recognised by checksum + hash at the upload, read with all levels, a picture mod counts first.
+ * Only above 720p: there the game's own fit the picture best. Settings menu > Graphics > Map Icons, key MAP_ICONS (0 = the game's). */
+#define MAPI_BASE 64                  /* index + 1 of a map picture = 65.. */
+#define MAPI_PICS 32
+static PiPic s_mapi_pic[MAPI_PICS]; static int s_mapi_n = 0, s_mapi_state = 0; static u8* s_mapi_px = NULL;
+static int s_mapi_on = 0;             /* shown this frame; changed only by mapi_frame */
+extern volatile int g_ui_map_icons;   /* rsx_ui_overlay.c: -1 env, 0 the game's, 1 ours */
+static void mapi_load(void)
+{
+    char exe[MAX_PATH]; const DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH); u32 len = 0, h[3]; u8* f = NULL; s_mapi_state = -1;
+    if (!n || n >= MAX_PATH) return;
+    char* sl = strrchr(exe, '\\'); if (sl) *sl = 0;
+    static const char* const rel[] = { "\\assets\\", "\\..\\assets\\", "\\..\\..\\assets\\" };
+    for (int i = 0; i < 3 && !f; i++) { char p[MAX_PATH + 64]; snprintf(p, sizeof p, "%s%smap_icons.bin", exe, rel[i]); f = pm_file(p, &len, 64u << 20); }
+    if (!f) { fprintf(stderr, "[MAPICONS] no assets\\map_icons.bin -> the game's own map symbols%c", 10); return; }
+    u32 tot = 0, o = 20; int ok = len >= 20u && !memcmp(f, "IFMAPIC1", 8);
+    if (ok) { memcpy(h, f + 8, 12); ok = h[0] && h[0] <= MAPI_PICS && h[2] <= 16u << 20 && (u64)20u + h[0] * 32u + h[1] <= len; }
+    for (u32 i = 0; ok && i < h[0]; i++, o += 32) { PiPic* const p = &s_mapi_pic[i]; memcpy(&p->w, f + o, 24); memcpy(&p->fnv, f + o + 24, 8);
+        ok = p->w && p->h && p->W <= 2048u && p->H <= 2048u && p->W >= p->w && p->H >= p->h && p->nlev && p->nlev <= PI_LEV && !((p->W >> (p->nlev - 1)) & 3u) && !((p->H >> (p->nlev - 1)) & 3u);
+        for (u32 l = 0; ok && l < p->nlev; l++) { p->lofs[l] = tot; tot += (p->W >> l) * (p->H >> l); } }
+    if (ok && tot == h[2] && (s_mapi_px = (u8*)malloc(tot)) != NULL && stbi_zlib_decode_buffer((char*)s_mapi_px, (int)tot, (const char*)f + o, (int)h[1]) == (int)tot) { s_mapi_n = (int)h[0]; s_mapi_state = 1; }
+    else { free(s_mapi_px); s_mapi_px = NULL; fprintf(stderr, "[MAPICONS] assets\\map_icons.bin is damaged -> the game's own map symbols%c", 10); }
+    free(f);
+}
+static void mapi_frame(void)
+{
+    if (!s_mapi_state) mapi_load();
+    static int env = -1; if (env < 0) { const char* e = getenv("MAP_ICONS"); env = !(e && *e == '0'); }
+    const int on = s_mapi_state > 0 && hud_height() > s_d3d.height && (g_ui_map_icons >= 0 ? g_ui_map_icons : env);
+    if (on != s_mapi_on) { s_mapi_on = on; static int n = 0; if (n < 40) { n++; fprintf(stderr, "[MAPICONS] map symbols: %s%c", on ? "redrawn" : "the game's own", 10); } }
+}
+static inline int mapi_hit(u32 w, u32 h, u32 cs)
+{
+    if (w != h || (w != 32u && w != 16u && w != 128u)) return 0;
+    for (int i = 0; i < s_mapi_n; i++) if (s_mapi_pic[i].csum == cs && s_mapi_pic[i].w == w) return MAPI_BASE + i + 1;
+    return 0;
+}
 /* once per frame, before its first texture */
 static void pi_frame(void)
 {
+    mapi_frame();
     if (!s_pi_state) pi_load();
     if (s_pi_state < 0) return;
     static int env = -2;
@@ -87,12 +128,13 @@ static int s_pi_var = 0;              /* the frame being looked up now: 0 = roun
 /* our picture for one of the game's (size, format, checksum of the guest bytes); 0 = none, else index + 1 */
 static inline int pi_hit(u32 w, u32 h, u32 basef, int cube, u32 cs)
 {
+    if (s_mapi_on && !cube && basef == 0x88u) { const int m = mapi_hit(w, h, cs); if (m) return m; }
     if (s_pi_show < 0 || cube || basef != 0x88u || (w != 512u && w != 32u && w != 64u) || h > 256u) return 0;
     if (w == 64u) return !s_pi_cross && h == 64u && cs == s_pi_pic[PI_CROSS].csum ? PI_CROSS + 1 : 0;
     for (int i = 0; i < s_pi_npic; i++) if (s_pi_pic[i].csum == cs && s_pi_pic[i].w == w && s_pi_pic[i].h == h) return i != PI_GLOW ? i + 1 + (s_pi_var && i >= PI_GLOW - 3 ? 7 : 0) : s_pi_noglow ? 0 : i + 1 + s_pi_var;
     return 0;
 }
-static inline u32 pi_key(int i) { return 0x50490001u + (u32)(s_pi_show * PI_PICS + i) * 2654435761u; }
+static inline u32 pi_key(int i) { return i > MAPI_BASE ? 0x4D490001u + (u32)i * 2654435761u : 0x50490001u + (u32)(s_pi_show * PI_PICS + i) * 2654435761u; }
 /* the icon font's logo and question mark, from the game's picture (bottom-up BC3, like ours). Levels: 4x and 2x drawn between the game's
  * texels, 1x copied, half size averaged. Only blocks that are empty in ours and outside its cells. On pi_thread; only the first set, whose
  * picture is uploaded before we know the game's, is done by the upload. */
@@ -157,6 +199,7 @@ static DWORD WINAPI pi_thread(LPVOID a)
 /* the pixels for an upload: checked against the whole picture of the game; NULL = leave the game's */
 static const u8* pi_take(int i, const u8* guest, u32 nb, const PiPic** out)
 {
+    if (i > MAPI_BASE) { const PiPic* const m = &s_mapi_pic[i - MAPI_BASE - 1]; if (nb != m->w * m->h || kg_fnv(guest, nb) != m->fnv) return NULL; *out = m; return s_mapi_px + m->lofs[0]; }
     const PiPic* p = &s_pi_pic[i - 1]; u8* px = s_pi_set[s_pi_show].px;
     if (!px || nb != p->w * p->h || kg_fnv(guest, nb) != p->fnv) return NULL;
     if (p->w == 512u && !s_pi_set[s_pi_show].rest) {
@@ -166,7 +209,7 @@ static const u8* pi_take(int i, const u8* guest, u32 nb, const PiPic** out)
 }
 /* places in guest memory whose picture is one of ours right now: their draws read all levels. Kept by the upload, read when a draw is
  * recorded, so the first frame of a picture may still have the game's sampler. */
-static volatile u32 s_pi_at[32]; static u8 s_pi_ix[32];   /* and which picture (index + 1) */
+static volatile u32 s_pi_at[PI_ATS]; static u8 s_pi_ix[PI_ATS];   /* and which picture (index + 1) */
 static volatile LONG s_pi_nat = 0;
 static volatile u64 s_pi_mask = 0;   /* a bit per address: nearly every other texture of a frame is told apart by one test */
 #define PI_BIT(off) (1ull << (((off) * 2654435761u) >> 26))
@@ -175,7 +218,7 @@ static void pi_note(u32 off, int ours)   /* ours: index + 1, 0 = the game's */
     const int n = (int)s_pi_nat; int at = -1, fr = -1; for (int i = 0; i < n; i++) { if (s_pi_at[i] == off) at = i; if (!s_pi_at[i]) fr = i; }
     if (!ours) { if (at < 0) return; s_pi_at[at] = 0u; }
     else { const u8 ix = (u8)(ours > PI_CROSS ? ours : ours > PI_GLOW + 4 ? ours - 7 : ours > PI_GLOW ? PI_GLOW + 1 : ours); if (at >= 0) { s_pi_ix[at] = ix; return; }
-        if (fr >= 0) { s_pi_ix[fr] = ix; s_pi_at[fr] = off; } else if (n < 32) { s_pi_ix[n] = ix; s_pi_at[n] = off; MemoryBarrier(); s_pi_nat = n + 1; } }
+        if (fr >= 0) { s_pi_ix[fr] = ix; s_pi_at[fr] = off; } else if (n < PI_ATS) { s_pi_ix[n] = ix; s_pi_at[n] = off; MemoryBarrier(); s_pi_nat = n + 1; } }
     u64 m = 0; for (int i = 0; i < (int)s_pi_nat; i++) if (s_pi_at[i]) m |= PI_BIT(s_pi_at[i]); s_pi_mask = m;
 }
 static inline u32 pi_samp(u32 key, u32 off)

@@ -565,6 +565,7 @@ extern volatile float g_audio_fade;   /* cellAudio.c */
 volatile int g_ui_fps_cap = -2;      /* -2 not set (launcher F7 behaviour), 0 off, 1 auto (v209), else fps -- infamous_clock_probe.h */
 volatile int g_ui_kbm_glyphs = -1;   /* -1 env, 0 controller, 1 auto, 2 keyboard/mouse -- rsx_d3d12_backend.c */
 volatile int g_ui_pad_icons = -1;    /* local: -1 env, 0 automatic, 1 the game's own, 2.. a set -- rsx_padicons.h */
+volatile int g_ui_map_icons = -1;    /* local: -1 env, 0 the game's small map symbols, 1 ours (above 720p) -- rsx_padicons.h */
 volatile int g_ui_pad_cross = -1;    /* local: -1 env, 0 hide the black cross behind the HUD's four buttons, 1 keep it */
 const char* rsx_pi_auto(void); const char* rsx_pi_mod(void);
 volatile int g_ui_mouse_speed = 0;   /* 0 env, else px/s for a full stick -- cellPad.c */
@@ -573,10 +574,12 @@ int rsx_back_buffers(void);            /* rsx_d3d12_backend.c: picture buffers i
 /* local: detail distances, live (0 / -1 = as started): rsx_d3d12_backend.c lodtab_tick; lodx_v231.h; car_v233.h; infamous_clock_probe.h; stubs.cpp */
 volatile float g_set_lod_class = 0.0f, g_set_car_park = 0.0f;
 volatile int g_set_lod_shadow = -1, g_set_adapt_lod = -1, g_set_anim_lod = -1;
+volatile int g_set_jump_hz = -1;   /* infamous-recomp/main_native.cpp func_00155448_air */
 void rsx_grow_settings(void); int rsx_mem_of(const char* key, const char* v, int* upto); void rsx_mem_line(char* t, size_t cap);   /* rsx_grow.h: storage for drawing */
 void rsx_gfxset(const char* key, const char* v, int boot);   /* rsx_gfxset.h: graphics settings while the game runs */
 int rsx_gfxset_fixed(void);
 extern volatile int g_win_fullscreen;   /* rsx_d3d12_backend.c window proc (F11) */
+extern volatile int g_ui_tv_pip;   /* rsx_tvpip.h */
 extern volatile int g_fs_cutscene_open; /* runtime/ppu/ppu_fs.cpp: story-cutscene movies open right now */
 int (*volatile g_uiov_paused_fn)(void) = 0;
 volatile unsigned long long g_pause_menu_built_ms = 0;   /* infamous-recomp/stubs.cpp: last time the pause menu was built */
@@ -639,6 +642,8 @@ static MItem s_mi[] = {
     { "LOD_CLASS_SCALE", "Detail Distance",    0, 6, { "1", "1.25", "1.5", "2", "2.5", "3" }, { "Original", "1.25x", "1.5x (default)", "2x", "2.5x", "3x" } },
     { "BLOCK_SLOTS",     "Detailed City Blocks", 0, 4, { "8", "10", "12", "16" }, { "8 (original)", "10", "12", "16" } },
 #ifdef PS3RECOMP_DLSS
+    { "MAP_ICONS",       "Map Icons",          0, 2, { "1", "0" }, { "Redrawn", "Original" } },   /* rsx_padicons.h */
+    { "TV_PIP",          "TV Broadcasts",      0, 2, { "1", "0" }, { "Top Right Corner", "Only on TVs (original)" } },   /* rsx_tvpip.h */
     { "HIDE_LAST",       "Skip Covered Scenery", 0, 2, { "1", "0" }, { "On", "Off (original)" } },   /* ps3_hide.h */
 #endif
     { "LOD_SHADOW_ORIG", "Detail Distance in Shadows", 0, 2, { "1", "0" }, { "Original", "Same as Picture" } },
@@ -648,6 +653,8 @@ static MItem s_mi[] = {
 #ifdef COMIC_SKIP_TEST
     { "CUTSCENE_SKIP",   "Skip Comics",        0, 2, { "1", "0" }, { "Hold Cross", "Off" } },   /* local: cutscene_skip.cpp */
 #endif
+    /* local: how often the game looks for something to grab or land on while Cole is in the air (main_native.cpp) */
+    { "JUMP_HZ",         "Parkour Grab Search", 0, 6, { "0", "30", "45", "60", "90", "120" }, { "Every Frame", "30 per Second", "45 per Second", "60 per Second", "90 per Second", "120 per Second" } },
     /* local: skip the startup logo movie and the autosave notice (ppu_fs.cpp, cellMsgDialog.c; read at the next start) */
     { "SKIP_INTRO",      "Skip Intro Logos and Notice", 0, 2, { "0", "1" }, { "Off", "On" } },
     /* v243K (from PR #25): game language (dialogue, subtitles, HUD); cellSysutil.c + infamous_lang.h read PS3_LANG */
@@ -693,7 +700,7 @@ static int mi_tab(int i)
     if (i >= MOD_0) return *k ? TAB_MODS : -1;
     if (!strncmp(k, "PAD_", 4) || !strcmp(k, "KBM_GLYPHS")) return TAB_CONTROLS;
     for (int v = 0; v < (int)(sizeof video / sizeof video[0]); v++) if (!strcmp(k, video[v])) return TAB_VIDEO;
-    if (mi_live_gfx(k) || strstr(k, "LOD") || !strcmp(k, "BLOCK_SLOTS") || !strcmp(k, "HIDE_LAST") || !strcmp(k, "CAR_PARK_SCALE")) return TAB_GRAPHICS;
+    if (mi_live_gfx(k) || strstr(k, "LOD") || !strcmp(k, "BLOCK_SLOTS") || !strcmp(k, "HIDE_LAST") || !strcmp(k, "MAP_ICONS") || !strcmp(k, "CAR_PARK_SCALE")) return TAB_GRAPHICS;
     return TAB_GENERAL;
 }
 static int tab_side(int t) { return t == TAB_VIDEO || t == TAB_GRAPHICS || t == TAB_MODS; }
@@ -721,6 +728,8 @@ static const char* mi_help(int i)
         { "TEX_MIPS",        "Off = distant surfaces shimmer. Only for comparing." },
         { "LOD_CLASS_SCALE", "How far away things keep their full detail, within the city blocks loaded in detail (see Detailed City Blocks). Costs CPU time." },
         { "BLOCK_SLOTS",     "How many city blocks around you are loaded in full. The others are blurry stand-ins. Best with Detail Distance 2x or more. Costs CPU time, most of all high up." },
+        { "MAP_ICONS",       "The symbols on the map and minimap. Redrawn: sharper above 720p, the same look. At 720p the game's own are always used." },
+        { "TV_PIP",          "Story broadcasts (news and TV Jacker) play in the top right corner with normal sound while they run on a TV nearby. Ads and cartoons stay on the TVs." },
         { "HIDE_LAST",       "Scenery that stands fully behind buildings is not drawn. Saves CPU time." },
         { "LOD_SHADOW_ORIG", "Same as Picture: shadows are cast by the detailed models as far out as you see them. Costs CPU time." },
         { "CAR_PARK_SCALE",  "How far away parked cars appear and vanish." },
@@ -728,6 +737,7 @@ static const char* mi_help(int i)
         { "KBM_GLYPHS",      "Which buttons the game's prompts show. Automatic follows what you used last." },
         { "PAD_ICONS",       "The look of the controller buttons. Automatic follows the controller in use. Drawn for this version, not official icons. Button mods (Mods tab) are prioritized." },
         { "PAD_CROSS",       "The faint black cross behind the four buttons while you play. Always shown with the Original (PS3) icons." },
+        { "JUMP_HZ",         "How often the game looks for something to grab or land on while Cole is in the air. Fewer searches save CPU time in jumps. The PS3 did it about 30 times a second." },
         { "ADAPT_LOD",       "Brings the detail distance down towards the original while the game runs below 60 FPS." },
     };
     if (s_menu_tab == TAB_MODS && (i < MOD_0 || i >= MI_N))
@@ -796,6 +806,8 @@ static void menu_apply(int i, HWND hwnd)
     else if (!strcmp(m->key, "KBM_GLYPHS")) g_ui_kbm_glyphs = atoi(v);
     else if (!strcmp(m->key, "PAD_ICONS")) g_ui_pad_icons = m->cur;
     else if (!strcmp(m->key, "PAD_CROSS")) g_ui_pad_cross = atoi(v);
+    else if (!strcmp(m->key, "MAP_ICONS")) g_ui_map_icons = atoi(v);
+    else if (!strcmp(m->key, "TV_PIP")) g_ui_tv_pip = atoi(v);
     else if (!strcmp(m->key, "PAD_MOUSE_SPEED")) g_ui_mouse_speed = atoi(v);
     else if (!strcmp(m->key, "PAD_PORT_DZ")) g_ui_pad_port_dz = atoi(v);
     else if (!strcmp(m->key, "PAD_DZ_RIGHT")) g_ui_pad_dz_r = atoi(v);
@@ -810,6 +822,7 @@ static void menu_apply(int i, HWND hwnd)
     else if (!strcmp(m->key, "LOD_SHADOW_ORIG")) g_set_lod_shadow = atoi(v);
     else if (!strcmp(m->key, "CAR_PARK_SCALE")) g_set_car_park = (float)atof(v);
     else if (!strcmp(m->key, "ANIM_LOD")) g_set_anim_lod = atoi(v);
+    else if (!strcmp(m->key, "JUMP_HZ")) g_set_jump_hz = atoi(v);
     else if (!strcmp(m->key, "ADAPT_LOD")) g_set_adapt_lod = atoi(v);
     else if (mi_live_gfx(m->key)) { rsx_gfxset(m->key, v, 0); if (!strcmp(m->key, "SHADOW_DIST")) rsx_grow_settings(); }
 }
@@ -1399,6 +1412,7 @@ static void tr_hud_build(void)
     text_draw(s_tr_hud, len, x0 + 12.0f, y0 + 14.0f - sz * 0.62f, sz, fg);
 }
 /* local: comic skip. Black comes up in 350 ms, stays until the movie file is closed (at least 300, at most 5000 ms), then goes. */
+#include "rsx_tvpip.h"
 static float s_skip_black, s_skip_hint;
 static int skip_tick(void)
 {
@@ -1670,16 +1684,19 @@ void uiov_render(ID3D12Device* dev, ID3D12GraphicsCommandList* cl, D3D12_CPU_DES
         int want = s_menu_open ? 0 : tr_tick(hwnd, bbw, bbh);   /* F10 trainer page / active-cheat line */
         if (!s_tr_open) want |= menu_tick(hwnd, bbw, bbh);
         want |= skip_tick();
+        want |= tv_tick();
         if (want && gfx_init(dev, rtfmt)) {
             s_last_draw_ms = GetTickCount64();
             s_vbi = (s_vbi + 1) % UIOV_FRAMES;
             s_v = s_vbmap[s_vbi]; s_nv = 0;
+            tv_build();
             skip_build();
             if (s_tr_open) build_trainer();
             else if (s_menu_open) build_menu();
             else { if (s_hint_on) build_hint(); if (s_wm_on) build_watermark(); else tr_hud_build(); }   /* v238 */
             fps_build();   /* v212 */
             if (s_nv) uiov_draw_list(cl, rtv, bbw, bbh);
+            tv_draw(dev, cl, rtv, bbw, bbh, rtfmt);
             return;
         }
     }

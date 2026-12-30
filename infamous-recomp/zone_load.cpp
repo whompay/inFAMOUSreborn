@@ -63,7 +63,8 @@ static bool entry_waiting(void);
 extern "C" unsigned char g_vm_page_bitmap[65536 / 8]; extern "C" volatile long long g_vmpage_marked; extern "C" volatile LONG g_vmpage_faults;
 static unsigned s_sweeps, s_learned; static uint64_t s_unknown;
 extern "C" volatile long long g_vmpage_n, g_vmpage_ns, g_vmpage_max, g_vmpage_seeded, g_vmpage_slow;   /* spu_vm_pagemap.c */
-static uint32_t s_going[16]; static uint64_t s_going_t[16]; static int s_ngoing; static unsigned s_kept, s_dturn, s_dframes; static uint64_t s_dt0, s_dlast; static double s_dmax;
+/* search trees of zones being deleted. With 16 city blocks in detail all of them can go at once (a save loaded, a respawn, a jump), next to the zones of missions: 16 places were too few (2026-12-29) */
+constexpr int GOING_MAX = 128; static uint32_t s_going[GOING_MAX]; static uint64_t s_going_t[GOING_MAX]; static int s_ngoing, s_going_top; static unsigned s_going_full; static unsigned s_kept, s_dturn, s_dframes; static uint64_t s_dt0, s_dlast; static double s_dmax;
 static void stats(void)
 {
     static int on = -1; static uint64_t next = 0;
@@ -440,7 +441,9 @@ void func_000A5C58_pause(ppu_context* ctx)
         vm_write32(ld + 8, (uint32_t)(now >> 32)); vm_write32(ld + 12, (uint32_t)now);
     }
     const uint32_t c = g32((uint32_t)ctx->gpr[28] + 0xF0);
-    if ((opt & 128) && c && going(c) < 0 && s_ngoing < 16) { s_going_t[s_ngoing] = __rdtsc(); s_going[s_ngoing++] = c; if (tlog()) fprintf(stderr, "[TREE] %.2f held: tree %08X, zone %08X state %02X, %u objects left\n", tnow(), c, (uint32_t)ctx->gpr[28], vm_base[(uint32_t)ctx->gpr[28] + 0xA8], g32(c + 0x78)); }
+    static const int room = [] { const char* e = getenv("GOING_ROOM"); const int n = e && *e ? atoi(e) : GOING_MAX; return n < 0 ? 0 : n > GOING_MAX ? GOING_MAX : n; }();   /* test: 16 = as before */
+    if ((opt & 128) && c && going(c) < 0 && s_ngoing >= room) { if (s_going_full++ < 20) fprintf(stderr, "[TREE] no place left to remember tree %08X (%d being deleted)\n", c, s_ngoing); }
+    else if ((opt & 128) && c && going(c) < 0) { s_going_t[s_ngoing] = __rdtsc(); s_going[s_ngoing++] = c; if (s_ngoing > s_going_top) { s_going_top = s_ngoing; if (tlog()) fprintf(stderr, "[TREE] most at once: %d\n", s_ngoing); } if (tlog()) fprintf(stderr, "[TREE] %.2f held: tree %08X, zone %08X state %02X, %u objects left\n", tnow(), c, (uint32_t)ctx->gpr[28], vm_base[(uint32_t)ctx->gpr[28] + 0xA8], g32(c + 0x78)); }
     s_cuts++; ctx->gpr[0] = 1;
 }
 /* func_002520E0(tree r23), its mark and content cleared, before it is built again. r0 = 1: leave it empty. */

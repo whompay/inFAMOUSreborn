@@ -89,9 +89,9 @@ int sc_seen(ppu_context* c, uint32_t O, uint32_t V, float& d2, float& s, uint32_
 inline bool sc_add(ppu_context* c, uint32_t P, uint32_t k0, uint32_t k1, uint32_t k2, uint32_t k3, uint32_t val)
 {
     const uint32_t nb = rd32(P + 0x24), h = k0 ^ k1 ^ k2 ^ k3; if (!nb) return false;
-    uint32_t e = rd32(rd32(P + 0x28) + h % nb * 4); const __m128i key = _mm_setr_epi32((int)_byteswap_ulong(k0), (int)_byteswap_ulong(k1), (int)_byteswap_ulong(k2), (int)_byteswap_ulong(k3));
+    GroupHint& H = tr_group(P, h); uint32_t e = rd32(rd32(P + 0x28) + h % nb * 4); const __m128i key = _mm_setr_epi32((int)_byteswap_ulong(k0), (int)_byteswap_ulong(k1), (int)_byteswap_ulong(k2), (int)_byteswap_ulong(k3));
     for (;; e = rd32(e + 0x18)) { if (!e) return false; if (rd32(e) == h && _mm_movemask_epi8(_mm_cmpeq_epi32(_mm_loadu_si128((const __m128i*)(vm_base + e + 4)), key)) == 0xFFFF) break; }
-    const uint32_t g = rd32(e + 0x14); uint32_t b = rd32(g + 0x50), n = rd32(b + 4);
+    const uint32_t g = rd32(e + 0x14); if (H.g != g || H.e != e) H = { h, e, g, 0 }; uint32_t b = rd32(g + 0x50), n = rd32(b + 4);
     if ((int32_t)n > 7) {
         { JFrame f(c, 0xF0); c->gpr[3] = 0x40; c->gpr[4] = P + 0x34; func_00362410(c); drain(c); } const uint32_t x = (uint32_t)c->gpr[3];
         vm_write32(x + 0x30, 0); vm_write32(x + 4, 0); vm_write32(x, x + 0x10); vm_write32(rd32(g + 0x50) + 0x30, x); vm_write32(g + 0x50, x); b = x; n = 0;
@@ -169,7 +169,8 @@ static void n_114F60(ppu_context* ctx)
     float d2, s; uint32_t T; const int seen = sc_seen(ctx, O, V, d2, s, T); if (!seen) { ctx->gpr[3] = 0; return; }
     const int32_t n = (int32_t)rd32(O + (dr8(O + 0x96) ? 0xC : 0x24)); uint64_t any = 0; ScDraw d = { ctx, V, D };
     for (int32_t i = 0; i < n; i++) {
-        const uint32_t e = rd32(O + 0x20) + (uint32_t)i * 32; if (dr8(e) & 0x40) continue;
+        const uint32_t e = rd32(O + 0x20) + (uint32_t)i * 32; if (i + 2 < n) tr_pre(rd32(e + 0x50)); if (i + 1 < n && !(dr8(e + 0x20) & 0x40)) { const uint32_t p = rd32(e + 0x30); tr_pre(rd32(p + 0xC)); tr_pre(rd32(p + 0x10)); }
+        if (dr8(e) & 0x40) continue;
         const uint32_t part = rd32(e + 0x10), q = rd32(part + 0xC); if (!(dr16(q + 6) & rd32(V + 0x284) & 7)) continue;
         if (seen == 2 && !dr8(rd32(part + 4) + 0x99) && !sc_range(T, dr8(q + 0xC), dr8(q + 0xD), s, d2)) continue;
         any = 1;

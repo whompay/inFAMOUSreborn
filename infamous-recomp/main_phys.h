@@ -186,7 +186,7 @@ static void n_487530(ppu_context* ctx)
  * two points (+0, +10) and the planes there (+20, +30). */
 static void n_369698(ppu_context* ctx)
 {
-    const uint32_t sp = (uint32_t)ctx->gpr[1], G = rd32((uint32_t)ctx->gpr[2] - 0x7AA0), at = rd32(sp + 0x7C), place = (uint32_t)ctx->gpr[4]; const __m128 one = _mm_set1_ps(rdf(rd32(G - 0x7F7C) & ~15u));
+    const uint32_t sp = (uint32_t)ctx->gpr[1], G = rd32((uint32_t)ctx->gpr[2] - 0x7AA0), at = rd32(sp + 0x7C), place = (uint32_t)ctx->gpr[4]; { const uint32_t T = (uint32_t)ctx->gpr[3]; TR_PRE(rd32(T)); TR_PRE(rd32(T + 8)); } const __m128 one = _mm_set1_ps(rdf(rd32(G - 0x7F7C) & ~15u));
     const __m128i sw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); const Mat in = mat_get((uint32_t)ctx->gpr[5]);
     for (int k = 2; k < 4; k++) {
         const __m128 v = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)&ctx->vr[k]), sw));

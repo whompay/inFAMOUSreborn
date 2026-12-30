@@ -77,9 +77,9 @@ static void n_2065C0(ppu_context* c)
 {
     const uint32_t o = (uint32_t)c->gpr[3], ask = (uint32_t)c->gpr[9], who = (uint32_t)c->gpr[10], sp = (uint32_t)c->gpr[1], P[4] = { rd32(sp + 0x74), rd32(sp + 0x7C), rd32(sp + 0x84), rd32(sp + 0x8C) }; const V a = w_vr(c, 2), b = w_vr(c, 3); const WSeg s = w_seg(a, b);
     float best = 2.0f; uint32_t part = 0, face = 0; V plane = _mm_setzero_ps(); JFrame f(c, 0x1C0), g(c, 0xD0); const uint32_t out = f.b + 0x70; w_fresh(c, o);
-    for (uint32_t body = rd32(o + 0x11C); body; body = rd32(body + 0x88)) {
+    Bodies all; for (uint32_t body = rd32(o + 0x11C); body; body = rd32(body + 0x88)) { all.at(body);
         if (!w_box(s, body, 7)) continue;
-        for (uint32_t p = rd32(body + 0x80); p; p = rd32(p + 0x94)) {
+        Trail tr(body); for (uint32_t p = rd32(body + 0x80); p; p = rd32(p + 0x94)) { tr.at(p);
             if (ask && !w_ask(c, ask, who, p)) continue;
             float t[2]; if (!w_ball(s, ldg(p + 0x80), t) || (int32_t)w_part(c, g.b, s, p, 1, out) <= 0) continue;
             const float at = rdf(out + 0x40); if (!(best > at)) continue;
@@ -102,9 +102,9 @@ static void n_208300(ppu_context* c)
 {
     const uint32_t o = (uint32_t)c->gpr[3], ask = (uint32_t)c->gpr[9], who = (uint32_t)c->gpr[10], L = rd32((uint32_t)c->gpr[1] + 0x74); const V a = w_vr(c, 2), b = w_vr(c, 3), mn = w_min(a, b), mx = w_max(a, b); JFrame f(c, 0x100);
     const uint32_t heap = rd32(rd32((uint32_t)c->gpr[2] - 0x7CC0) - 0x7FF8); vm_write32(L + 0xC, 0x200); vm_write32(f.b + 0x7C, 0x800); vm_write32(f.b + 0x80, 0x10); c->gpr[4] = f.b + 0x7C; const uint32_t d = c_vcall(c, heap, 0); vm_write32(L, d); w_fresh(c, o);
-    for (uint32_t body = rd32(o + 0x11C); body; body = rd32(body + 0x88)) {
+    Bodies all; for (uint32_t body = rd32(o + 0x11C); body; body = rd32(body + 0x88)) { all.at(body);
         if (!w_gt(ldg(body + 16), mn, 7) || !w_gt(mx, ldg(body), 7)) continue;
-        for (uint32_t p = rd32(body + 0x80); p; p = rd32(p + 0x94)) {
+        Trail tr(body); for (uint32_t p = rd32(body + 0x80); p; p = rd32(p + 0x94)) { tr.at(p);
             if (!w_ball_box(ldg(p + 0x80), mn, mx) || (ask && !w_ask(c, ask, who, p))) continue;
             const uint32_t n = rd32(L + 4); if ((int32_t)n > 0x1FF) return;
             wk_w32(L + 4, n + 1); wk_w32(rd32(L) + n * 4, p);
@@ -121,9 +121,9 @@ static void n_2061E0(ppu_context* c)
         V e[2]; for (uint32_t k = 0; k < 2; k++) { const V v = ldv(vm_base + in + (uint32_t)i * 32 + 16 * k); e[k] = _mm_shuffle_ps(v, v, _MM_SHUFFLE(2, 2, 1, 0)); mx = w_max(e[k], mx); mn = w_min(e[k], mn); }
         S[i] = w_seg(e[0], e[1]);
     }
-    for (uint32_t body = rd32(o + 0x11C); body; body = rd32(body + 0x88)) {
+    Bodies all; for (uint32_t body = rd32(o + 0x11C); body; body = rd32(body + 0x88)) { all.at(body);
         if (!w_gt(ldg(body + 16), mn, 7) || !w_gt(mx, ldg(body), 7)) continue;
-        for (uint32_t p = rd32(body + 0x80); p; p = rd32(p + 0x94)) {
+        Trail tr(body); for (uint32_t p = rd32(body + 0x80); p; p = rd32(p + 0x94)) { tr.at(p);
             if (ask && !w_ask(c, ask, who, p)) continue;
             const V b = ldg(p + 0x80); const float far = jlen(jlen2(_mm_sub_ps(b, w_max(mn, w_min(mx, b))))); if (far > w_lane(b, 3)) continue;
             for (int32_t i = 0; i < (int32_t)n; i++) {

@@ -18,7 +18,7 @@ typedef struct { OmNote* v[2]; u32 n[2], cap[2]; } OmList;
 #define OM_TAB 16384u
 static OmList s_om_all[OM_LISTS]; static volatile LONG s_om_nl; static __thread OmList* t_om;
 static int s_om_w; static u8 s_om_batch, s_om_last; static int s_om_present;
-static __declspec(noinline) int om_init(void) { const char* e = getenv("OBJ_MV"); return s_om_state = e && *e == '1' && dlss_hooks_on(); }
+static __declspec(noinline) int om_init(void) { const char* e = getenv("OBJ_MV"); return s_om_state = e && *e == '1' && dlss_hooks_on() && rsx_dlss_collects(); }
 static __forceinline int om_on(void) { return s_om_state < 0 ? om_init() : s_om_state; }
 
 /* recording: any thread */

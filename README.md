@@ -12,7 +12,8 @@ recompiled to x86-64 C/C++ with [ps3recomp](https://github.com/sp00nznet/ps3reco
 so it runs as a normal Windows program rather than under an emulator.
 
 **You need your own copy of the game.** You build the game yourself, on your own PC, from that copy. The game and
-its data files are not included here; the patches quote parts of its translated code.
+its data files are not included here; the patches quote parts of its translated code, and the
+subtitles for the TV broadcasts are the words spoken in them.
 
 ## What this version changes
 
@@ -30,6 +31,8 @@ its data files are not included here; the patches quote parts of its translated 
   16 are possible now. It costs frame rate, most of all from high up.
 - **Skip Covered Scenery** (on by default): scenery that stands fully behind buildings is not drawn, which raises the frame rate
   when the CPU is the limit. It still needs more testing, so switch it off if you have problems.
+- **Parkour Grab Search:** how often the game looks for something to grab while Cole is in the air. Fewer searches save CPU time in
+  jumps. The original port searches every frame, and that is still the default.
 - **Low Latency:** the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on cards that have it.
 - **DLSS / DLAA and newer FSR** can be added from the launcher ([see below](#dlss-and-fsr-optional)), and moving things look
   better with DLSS / DLAA than in the original. FSR 1.0 is built in.
@@ -37,6 +40,15 @@ its data files are not included here; the patches quote parts of its translated 
   acceleration, skip intro. Graphics settings apply while you play, so you can see the change right away.
 
 **Also new**
+- **TV broadcasts in the corner:** when the news or the TV Jacker come on a TV near you, the broadcast plays in the top right corner
+  as well, with clear sound, so you can keep walking. Ads and cartoons stay on the TVs. The setting **TV Broadcasts** switches back to
+  the original way. With the game in English there are subtitles for these broadcasts too, which the original does not have; the
+  game's own **Subtitles** option turns them on and off. They were written down by ear with the help of speech recognition, so a
+  word may be wrong here and there. The text is in `infamous-recomp\tv_subs\en.txt`.
+
+  ![The TV Jacker in the top right corner, with a subtitle](docs/tv-corner.jpg)
+- **Sharper HUD, menus and maps:** they are drawn at the full output resolution, with DLSS and FSR too, and the map symbols have been
+  redrawn in the original look (**Map Icons**).
 - **Saving and loading inside the game's own menu** instead of a Windows box. Stay on a save for a second to see its details.
   Starting a New Game from the pause menu still shows a box over the game to confirm the save.
 - **Button icons for your controller:** DualShock 3 and 4, DualSense, Xbox 360, One and Series, and Switch Pro. The game picks
@@ -46,10 +58,12 @@ its data files are not included here; the patches quote parts of its translated 
 - **One launcher** that also installs the game, with pages for settings, mods, saves with backups, and updates.
 - **The US disc** works too, not only the European one.
 
-**Fixes:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and crackling in the
-sound, Cole being thrown high into the air from the edge of a pillar or wall, flickering building shadows and the picture standing
-still at long draw distances, Continue loading an older autosave, a crash while saving destroying the save, wrong textures on some
-starts, and a controller being ignored when Windows lists another one first.
+**Fixes:** the game freezing in the middle of the Warren with more than 8 detailed city blocks, the big map moving too fast at
+high frame rates, missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
+crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall, flickering building shadows and
+the picture standing still at long draw distances, flickering dirt and posters on walls, Continue loading an older autosave, a
+crash while saving destroying the save, wrong textures on some starts, and a controller being ignored when Windows lists
+another one first.
 
 **This is a test version, and the whole game has not been tested yet.** So far the story up to the
 second island and all of the side missions on the first island have been completed on an Evil playthrough. Later missions
@@ -243,6 +257,7 @@ have not been tested. Please report problems.
 - [ps3recomp](https://github.com/sp00nznet/ps3recomp) by sp00nznet and
   contributors (see [ps3recomp/CONTRIBUTORS.md](ps3recomp/CONTRIBUTORS.md)).
 - [RPCS3](https://rpcs3.net), used to decrypt the game executable.
+- The subtitles were made with [Whisper](https://github.com/openai/whisper) by OpenAI, then corrected by hand.
 - The controller icons use the font [Libre Franklin](https://github.com/googlefonts/Libre-Franklin) (SIL Open Font License,
   [text](infamous-recomp/tools/fonts/OFL.txt)).
 - DLSS is technology of NVIDIA, FSR of AMD. Neither company is connected with this project.

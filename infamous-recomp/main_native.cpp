@@ -17,11 +17,17 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
 
+#ifndef TR_OFF   /* the hints of the second pass (main_trail.h); TR_OFF only to measure what they are worth */
+#define TR_PRE(a) _mm_prefetch((const char*)vm_base + (uint32_t)(a), _MM_HINT_T0)
+#else
+#define TR_PRE(a) ((void)0)
+#endif
 /* ---- 00369118: line v2 -> v3 against a plane tree; writes the solid stretches found (0x70 bytes each) to r10, at most r9, returns how many.
  * tree r3: +0 planes (4 floats), +8 nodes (u16 plane, s16 child behind it, s16 child in front; below 0 = leaf), +18 s16 root. Nodes end at r4. */
 PORT_LOCAL_NS {
@@ -47,7 +53,7 @@ static void n_369118(ppu_context* ctx)
     for (;;) {
         while (c.node) {
             const uint32_t nd = c.node; uint64_t w; memcpy(&w, vm_base + nd, 8);
-            const uint32_t pp = planes + (uint32_t)_byteswap_ushort((uint16_t)w) * 16; const int behind = (int16_t)_byteswap_ushort((uint16_t)(w >> 16)), front = (int16_t)_byteswap_ushort((uint16_t)(w >> 32));
+            const uint32_t pp = planes + (uint32_t)_byteswap_ushort((uint16_t)w) * 16; const int behind = (int16_t)_byteswap_ushort((uint16_t)(w >> 16)), front = (int16_t)_byteswap_ushort((uint16_t)(w >> 32)); TR_PRE(nodes + (uint32_t)behind * 6u); TR_PRE(nodes + (uint32_t)front * 6u);
             const __m128i raw = _mm_load_si128((const __m128i*)(vm_base + (pp & ~15u))); const __m128 p = _mm_castsi128_ps(_mm_shuffle_epi8(raw, sw));
             const __m128 d = _mm_sub_ps(_mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_shuffle_ps(p, p, 0x00), xx), _mm_mul_ps(_mm_shuffle_ps(p, p, 0x55), yy)), _mm_mul_ps(_mm_shuffle_ps(p, p, 0xAA), zz)), _mm_shuffle_ps(p, p, 0xFF));
             const int gt = _mm_movemask_ps(_mm_cmpgt_ps(d, zero)) & 3, lt = _mm_movemask_ps(_mm_cmplt_ps(d, zero)) & 3;   /* bit 0 = start, bit 1 = end */
@@ -456,6 +462,7 @@ extern "C" extern PPU_THREAD_LOCAL ppu_context* g_active_ctx;   /* ppu_loader.cp
 #include "main_fx.h"
 #include "main_debris.h"
 #include "main_draw.h"
+#include "main_trail.h"
 #include "main_scene.h"
 #include "main_list.h"
 #include "main_anim.h"
@@ -466,9 +473,13 @@ extern "C" { extern volatile int g_lab_far; }
 #include "main_char2.h"
 #include "main_world.h"
 #include "main_world2.h"
+#include "main_r17.h"
+#include "main_r17b.h"
 #include "main_sound.h"
 #include "main_fade.h"
 #include "main_cmds.h"
+#include "main_map.h"
+#include "main_tv.h"
 #include "main_blocks.h"
 
 void func_00284BC8(ppu_context* ctx); void func_00369698(ppu_context* ctx); void func_00026970(ppu_context* ctx); void func_00369118(ppu_context* ctx); void func_00385F48(ppu_context* ctx); void func_001E1B78(ppu_context* ctx); void func_00383F48(ppu_context* ctx); void func_000D12C0(ppu_context* ctx);
@@ -500,7 +511,16 @@ static const NatEntry kNat[] = { { PGM(0x369118), func_00369118, n_369118, NAT_R
                                   /* 116: main_world2.h */
                                   { PGM(0x189A08), func_00189A08, n_189A08, NAT_R3 }, { PGM(0x21D4B0), func_0021D4B0, n_21D4B0, 0 }, { PGM(0x2B3418), func_002B3418, n_2B3418, 0 }, { PGM(0x2B3DB8), func_002B3DB8, n_2B3DB8, 0 }, { PGM(0x2B4088), func_002B4088, n_2B4088, 0 },
                                   /* 121: main_sound.h */
-                                  { PGM(0x4FED30), func_004FED30, n_4FED30, NAT_R3 }, { PGM(0x4FE4F8), func_004FE4F8, n_4FE4F8, NAT_R3 }, { PGM(0x50D4E8), func_0050D4E8, n_50D4E8, NAT_R3 }, { PGM(0x4FD140), func_004FD140, n_4FD140, NAT_R3 } };
+                                  { PGM(0x4FED30), func_004FED30, n_4FED30, NAT_R3 }, { PGM(0x4FE4F8), func_004FE4F8, n_4FE4F8, NAT_R3 }, { PGM(0x50D4E8), func_0050D4E8, n_50D4E8, NAT_R3 }, { PGM(0x4FD140), func_004FD140, n_4FD140, NAT_R3 },
+                                  /* 125: main_r17.h */
+                                  { PGM(0x1D7E50), func_001D7E50, n_1D7E50, NAT_R3 },{ PGM(0x114BC0), func_00114BC0, n_114BC0, 0 },{ PGM(0x324160), func_00324160, n_324160, NAT_R3 },{ PGM(0x0B1470), func_000B1470, n_0B1470, 0 },
+                                  { PGM(0x0B1730), func_000B1730, n_0B1730, 0 },{ PGM(0x0EFDE0), func_000EFDE0, n_0EFDE0, NAT_R3 },{ PGM(0x362680), func_00362680, n_362680, NAT_R3 },{ PGM(0x361A30), func_00361A30, n_361A30, NAT_R3 },
+                                  { PGM(0x21A610), func_0021A610, n_21A610, 0 },{ PGM(0x0DB480), func_000DB480, n_0DB480, NAT_R3 },{ PGM(0x31F6B8), func_0031F6B8, n_31F6B8, 0 },{ PGM(0x34B660), func_0034B660, n_34B660, 0 },
+                                  /* 137: main_r17b.h */
+                                  { PGM(0x045F90), func_00045F90, n_045F90, 0 }, { PGM(0x337B48), func_00337B48, n_337B48, 0 }, { PGM(0x221F90), func_00221F90, n_221F90, 0 }, { PGM(0x16A2A8), func_0016A2A8, n_16A2A8, 0 },
+                                  { PGM(0x287058), func_00287058, n_287058, 0 }, { PGM(0x098520), func_00098520, n_098520, 0 }, { PGM(0x0B0ED0), func_000B0ED0, n_0B0ED0, 0 }, { PGM(0x20A340), func_0020A340, n_20A340, 0 },
+                                  { PGM(0x20AB18), func_0020AB18, n_20AB18, 0 }, { PGM(0x25E190), func_0025E190, n_25E190, 0 }, { PGM(0x0B1608), func_000B1608, n_0B1608, 0 }, { PGM(0x21C6FC), func_0021C6FC, n_21C6FC, NAT_R3 },
+                                  { PGM(0x444738), func_00444738, n_444738, NAT_F1 }, };
 const NatEntry* nat_find(uint32_t a) { for (const NatEntry& e : kNat) if (a && e.addr == a) return &e; return nullptr; }
 static int s_nat_ref;   /* the fuzz test runs the originals with this on */
 static int nat_on() { if (__builtin_expect(s_nat_ref, 0)) return 0; static const int env = [] { const char* e = getenv("MAIN_NATIVE"); return e ? atoi(e) : 1; }(); return g_lab_on && g_lab_opt >= 0 ? (g_lab_opt & 4096) != 0 : env; }
@@ -626,16 +646,36 @@ NATJ(001C46C8, 21)
 NATJ(001C66B8, 22)
 NATJ(001C5E30, 23)
 NATJ(001B7070, 24)
-/* 0015EA48 = the whole jump assist, once per frame while Cole is in the air. JUMP_AB=<seconds>: flips it between original and new that often; per second its time and the length of the frames in the air */
+/* While Cole is in the air 0015D200 does two things each frame: it looks for the best place to land on or to grab (four fifths of the time), and it steers him to the place it has.
+ * 00155448 asks if the place is fixed; then the game keeps it and does not look, and steers as always. So the frames in between can keep it too. JUMP_HZ=<n>: looks n times a second
+ * (0 = every frame, the default; 30 = about as on the PS3; settings menu: Parkour Grab Search), and at once when a jump begins, when Cole's state changes, when the place is gone or when the stick asks for something clearly different. */
+void func_00155448(ppu_context*);
+static uint32_t s_jobj, s_jplace, s_jstate[3]; static __m128 s_jstick; static double s_jnext, s_jlast; static bool s_jfresh; static unsigned s_jwhy[5];   /* looked because of: begin, state, place, stick, time */
+static double jnow() { return (double)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 1e6; }
+void func_00155448_new(ppu_context* ctx) { s_jobj = 0; func_00155448(ctx); }   /* from 0015DC28: a jump begins */
+extern "C" volatile int g_set_jump_hz;   /* rsx_ui_overlay.c: the settings menu, -1 = as started */
+void func_00155448_air(ppu_context* ctx)
+{
+    static const int env_hz = [] { const char* e = getenv("JUMP_HZ"); return e ? atoi(e) : 0; }(); const int set = g_set_jump_hz, hz = set >= 0 ? set : env_hz; const double every = hz > 0 ? 1000.0 / hz : 0.0;
+    const uint32_t a = (uint32_t)ctx->gpr[3]; func_00155448(ctx); drain(ctx);
+    if (every <= 0 || (ctx->gpr[3] & 0xFF) || __builtin_expect(g_nat_replay, 0)) return;
+    const double now = jnow(); const uint32_t place = rd32(a + 0x210), st[3] = { rd32(a + 0x110), rd32(a + 0xDC), rd32(a + 0x120) }; const __m128 stick = ldv(&ctx->vr[31]); const float was = jlen2(s_jstick), is = jlen2(stick);
+    if (s_jfresh) { s_jplace = place; s_jfresh = false; }
+    const int why = a != s_jobj || now - s_jlast > 100 ? 0 : memcmp(st, s_jstate, sizeof st) ? 1 : s_jplace && !place ? 2 : !(jlen2(_mm_sub_ps(stick, s_jstick)) <= 0.04f * (was > is ? was : is)) ? 3 : now >= s_jnext - 3.0 ? 4 : -1;
+    s_jlast = now; if (why < 0) { ctx->gpr[3] = 1; return; }
+    s_jnext = why == 4 && s_jnext + every > now + every * 0.5 ? s_jnext + every : now + every;
+    s_jobj = a; memcpy(s_jstate, st, sizeof st); s_jstick = stick; s_jfresh = true; s_jwhy[why]++;
+}
+/* 0015EA48 = the whole jump assist, once per frame while Cole is in the air. JUMP_LOG=1: per second its time, how often it looked and why, and the length of the frames in the air */
 void func_0015EA48(ppu_context*);
 void func_0015EA48_nat(ppu_context* ctx)
 {
-    static const int ab = [] { const char* e = getenv("JUMP_AB"); return e ? atoi(e) : 0; }(); if (__builtin_expect(!ab, 1)) { func_0015EA48(ctx); return; }
-    using clk = std::chrono::steady_clock; const auto ms = [](clk::duration d) { return (double)std::chrono::duration_cast<std::chrono::nanoseconds>(d).count() / 1e6; };
-    static const clk::time_point t0 = clk::now(); static clk::time_point prev = t0; static double sum, worst, air; static unsigned n, fr; static int sec = 0; const clk::time_point a = clk::now();
-    if (const double d = ms(a - prev); d < 60 && n) { air += d; fr++; } prev = a;
-    if ((int)(ms(a - t0) / 1e3) != sec) { if (n) fprintf(stderr, "[JUMPAB] t=%d new=%d calls=%u ms=%.3f worst=%.3f frame=%.3f frames=%u\n", sec, !s_jold, n, sum / n, worst, fr ? air / fr : 0.0, fr); sum = worst = air = 0; n = fr = 0; sec = (int)(ms(a - t0) / 1e3); s_jold = sec / ab % 2 != 0; }
-    func_0015EA48(ctx); drain(ctx); const double t = ms(clk::now() - a); sum += t; if (t > worst) worst = t; n++;
+    static const bool on = [] { const char* e = getenv("JUMP_LOG"); return e && atoi(e); }(); if (__builtin_expect(!on, 1)) { func_0015EA48(ctx); return; }
+    static const double t0 = jnow(); static double prev = t0, sum, worst, air; static unsigned n, fr; static int sec = 0; const double a = jnow();
+    if (const double d = a - prev; d < 60 && n) { air += d; fr++; } prev = a;
+    if ((int)((a - t0) / 1e3) != sec) { if (n) fprintf(stderr, "[JUMP] t=%d calls=%u ms=%.3f worst=%.3f frame=%.3f looked: begin %u state %u place %u stick %u time %u\n", sec, n, sum / n, worst, fr ? air / fr : 0.0, s_jwhy[0], s_jwhy[1], s_jwhy[2], s_jwhy[3], s_jwhy[4]);
+        sum = worst = air = 0; n = fr = 0; memset(s_jwhy, 0, sizeof s_jwhy); sec = (int)((a - t0) / 1e3); }
+    func_0015EA48(ctx); drain(ctx); const double t = jnow() - a; sum += t; if (t > worst) worst = t; n++;
 }
 
 /* the shockwave (main_shock.h), and what else runs then */
@@ -792,13 +832,22 @@ NATO(00189A08, 116) NATO(0021D4B0, 117) NATO(002B3418, 118) NATO(002B3DB8, 119) 
 NATO(004FED30, 121) NATO(004FE4F8, 122) NATO(0050D4E8, 123) NATO(004FD140, 124)
 NATO(000B0880, 47) NATO(0014C6F0, 46)   /* finished long ago, but their callers still named the originals */
 void w_touch(ppu_context* c) { func_002B3418_nat(c); }
+/* the hottest lifted functions of 2026-12-29: main_r17.h; LIVE_AB opt bit 33554432 = off */
+static inline bool r17_old() { return __builtin_expect(g_lab_on && g_lab_opt >= 0 && (g_lab_opt & 33554432), 0); }
+#define NATV(fn, i) void func_##fn##_nat(ppu_context* ctx) { const NatEntry& e = kNat[i]; if (__builtin_expect(g_nat_replay, 0)) { const int r = nat_enter(e.addr, e.orig, e.neu, e.ret, ctx); if (r == 2) return; (r ? e.neu : e.orig)(ctx); return; } \
+    static unsigned n; int on = nat_on(); if (r17_old()) on = 0; if (__builtin_expect(on == 1, 1)) { e.neu(ctx); return; } if (on != 2) { e.orig(ctx); return; } ((++n & 1) ? e.neu : e.orig)(ctx); }
+NATV(0029B460, 79)   /* had only ever been called from its neighbour */
+/*V*/ NATV(001D7E50, 125) NATV(00114BC0, 126) NATV(00324160, 127) NATV(000B1470, 128) NATV(000B1730, 129) NATV(000EFDE0, 130) NATV(00362680, 131) NATV(00361A30, 132) NATV(0021A610, 133) NATV(000DB480, 134) NATV(0031F6B8, 135) NATV(0034B660, 136)
+/*V*/ NATV(00045F90, 137) NATV(00337B48, 138) NATV(00221F90, 139) NATV(0016A2A8, 140) NATV(00287058, 141) NATV(00098520, 142) NATV(000B0ED0, 143) NATV(0020A340, 144) NATV(0020AB18, 145) NATV(0025E190, 146) NATV(000B1608, 147) NATV(0021C6FC, 148) NATV(00444738, 149)
 /* The game's own table of addresses names the originals, so a rewrite that is reached through a pointer has to be put in there: until 2026-12-27 some finished ones never ran. */
 #define NATP(fn) static void func_##fn##_ptr(ppu_context* ctx) { if (world_old()) func_##fn(ctx); else func_##fn##_nat(ctx); }
 NATP(00222D30) NATP(0022D2D0) NATP(002223C8) NATP(0021FB90) NATP(0041AA70) NATP(00355B10) NATP(002601F8)
 extern "C" void world_init(void)
 {
     static const struct { uint32_t a; void (*f)(ppu_context*); } t[] = { { PGM(0x222D30), func_00222D30_ptr }, { PGM(0x22D2D0), func_0022D2D0_ptr }, { PGM(0x2223C8), func_002223C8_ptr }, { PGM(0x21FB90), func_0021FB90_ptr }, { PGM(0x41AA70), func_0041AA70_ptr }, { PGM(0x355B10), func_00355B10_ptr }, { PGM(0x2601F8), func_002601F8_ptr },
-        { PGM(0x2065C0), func_002065C0_nat }, { PGM(0x208300), func_00208300_nat }, { PGM(0x2061E0), func_002061E0_nat }, { PGM(0x11F230), func_0011F230_nat }, { PGM(0x024A10), func_00024A10_nat }, { PGM(0x3243F8), func_003243F8_nat }, { PGM(0x1DB8B8), func_001DB8B8_nat }, { PGM(0x2B4088), func_002B4088_nat } };
+        { PGM(0x2065C0), func_002065C0_nat }, { PGM(0x208300), func_00208300_nat }, { PGM(0x2061E0), func_002061E0_nat }, { PGM(0x11F230), func_0011F230_nat }, { PGM(0x024A10), func_00024A10_nat }, { PGM(0x3243F8), func_003243F8_nat }, { PGM(0x1DB8B8), func_001DB8B8_nat }, { PGM(0x2B4088), func_002B4088_nat },
+        /*R17*/ { PGM(0x1D7E50), func_001D7E50_nat }, { PGM(0x114BC0), func_00114BC0_nat }, { PGM(0x324160), func_00324160_nat }, { PGM(0x0B1470), func_000B1470_nat }, { PGM(0x0B1730), func_000B1730_nat }, { PGM(0x0EFDE0), func_000EFDE0_nat }, { PGM(0x362680), func_00362680_nat }, { PGM(0x361A30), func_00361A30_nat }, { PGM(0x21A610), func_0021A610_nat }, { PGM(0x0DB480), func_000DB480_nat }, { PGM(0x31F6B8), func_0031F6B8_nat }, { PGM(0x34B660), func_0034B660_nat },
+        /*R17b*/ { PGM(0x045F90), func_00045F90_nat }, { PGM(0x337B48), func_00337B48_nat }, { PGM(0x221F90), func_00221F90_nat }, { PGM(0x16A2A8), func_0016A2A8_nat }, { PGM(0x287058), func_00287058_nat }, { PGM(0x098520), func_00098520_nat }, { PGM(0x0B0ED0), func_000B0ED0_nat }, { PGM(0x20A340), func_0020A340_nat }, { PGM(0x20AB18), func_0020AB18_nat }, { PGM(0x25E190), func_0025E190_nat }, { PGM(0x0B1608), func_000B1608_nat }, { PGM(0x21C6FC), func_0021C6FC_nat }, { PGM(0x444738), func_00444738_nat } };
     if (const char* e = getenv("WORLD_PTR")) if (*e == '0') return;
     for (const auto& x : t) ppu_register_function(x.a, x.f);
 }

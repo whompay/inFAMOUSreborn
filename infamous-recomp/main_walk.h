@@ -442,7 +442,10 @@ void wk_pass(ppu_context* c, uint32_t P)
     const uint32_t it = f.b + 0x70; const uint32_t fn = rd32(rd32(rd32(P) + 0x18)); wk_w32(it + 4, rd32(W_ITER)); wk_w32(it, rd32(W_PASS) + 8); wk_w32(W_ITER, it);
     for (;;) {
         const uint32_t n = rd32(rd32(it)); wk_w32(it, n + 8); if (!n) break;
-        if (const uint32_t nx = rd32(n + 8)) { _mm_prefetch((const char*)vm_base + nx, _MM_HINT_T0); _mm_prefetch((const char*)vm_base + nx + 64, _MM_HINT_T0); }
+        if (const uint32_t nx = rd32(n + 8)) {   /* the next batch and the one after it: the next one's material and its first piece as well */
+            _mm_prefetch((const char*)vm_base + nx, _MM_HINT_T0); _mm_prefetch((const char*)vm_base + nx + 64, _MM_HINT_T0); if (const uint32_t n2 = rd32(nx + 8)) { tr_pre(n2); tr_pre(n2 + 64); }
+            if (rd32(nx + 0x14)) { const uint32_t m2 = rd32(nx); if ((int32_t)m2 > 0) tr_pre(rd32(m2 + 0x1C)); tr_pre(rd32(rd32(nx + 0x10))); }
+        }
         if (!rd32(n + 0x14)) { c->gpr[3] = rd32(W_VIEW) + 0x380; c->gpr[4] = rd32(W_PASS); c->gpr[5] = n; func_000B0720(c); drain(c); continue; }
         const uint32_t m = rd32(n);
         if ((int32_t)m >= 0) { wk_w32(W_CUR, n); if (fn == PGM(0x31E090)) wk_31E090(c, P); else if (fn == PGM(0x25CF00)) wk_batch(c, P); else { wk_note(fn); wk_virt(c, P, 0x18, P, 0); } }

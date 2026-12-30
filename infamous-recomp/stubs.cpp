@@ -55,7 +55,7 @@ static void infamous_cellSpursLFQueuePushBody(ppu_context* ctx)
  * -----------------------------------------------------------------------*/
 
 void ps3_sampler_start(void);   /* ppu_loader.cpp: guest-PC sampler, opt-in via PS3_SAMPLE=<ms> */
-extern "C" const char* g_hle_inflight[];    /* ppu_hle.cpp; 64 entries */
+extern "C" const char* g_hle_inflight[];    /* ppu_hle.cpp; 64 threads, every 8th entry */
 extern "C" void ppu_report_guest_lrs(void); /* ppu_loader.cpp */
 
 /* INFAMOUS_HANGDUMP=<seconds>[,<seconds>...]: at each time, report which HLE
@@ -75,8 +75,8 @@ static void infamous_hangdump_start(void)
             elapsed = at;
             std::fprintf(stderr, "[hangdump] t=%ds guest threads inside an HLE:\n", at);
             for (unsigned t = 0; t < 64u; t++)
-                if (g_hle_inflight[t])
-                    std::fprintf(stderr, "[hangdump]   guest-tid %-3u in %s\n", t, g_hle_inflight[t]);
+                if (g_hle_inflight[t * 8])
+                    std::fprintf(stderr, "[hangdump]   guest-tid %-3u in %s\n", t, g_hle_inflight[t * 8]);
             std::fprintf(stderr, "[hangdump] guest threads, by guest lr:\n");
             ppu_report_guest_lrs();
             /* INFAMOUS_HANGDUMP_MEM=<hexEA>[,<hexEA>...]: 32 bytes at each. */

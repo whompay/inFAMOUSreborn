@@ -87,6 +87,7 @@ def main():
             apply_file(os.path.abspath(sys.argv[4]), os.path.dirname(port))
     py(os.path.join(port, 'tools', 'pool_hooks.py'), cwd=port)      # after the hand edits: these two add lines
     py(os.path.join(port, 'tools', 'call_hooks.py'), cwd=port)
+    py(os.path.join(port, 'tools', 'blocks_c453.py'), cwd=port)   # room for more than 16 traffic blocks
     if region: py(rtool, 'back', port, region, show=True)
     if lifted: shutil.rmtree(lifted, ignore_errors=True)
 

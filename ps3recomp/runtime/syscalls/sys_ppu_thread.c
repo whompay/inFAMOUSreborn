@@ -1413,7 +1413,7 @@ static ps3_fz_rec s_fz[FZ_MAXT];
 static uint32_t s_fz_rep_seq[FZ_MAXT];
 static volatile long s_fz_on = -1;
 static volatile long s_fz_spurs_req = 0;
-extern const char* g_hle_inflight[64];       /* ppu_hle.cpp */
+extern const char* g_hle_inflight[64 * 8];   /* ppu_hle.cpp: every 8th */
 const char* ps3_hle_ctx_name(uint32_t nid);  /* ppu_hle.cpp (v98b) */
 extern uint32_t vm_read32(uint64_t);
 
@@ -1749,7 +1749,7 @@ static void fz_call_str(const ps3_fz_rec* r, int tid, char* b, size_t cap)
         if (nm) snprintf(b, cap, "syscall %u %s", r->num, nm);
         else snprintf(b, cap, "syscall %u", r->num);
     } else if (r->kind == 2) {
-        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid] : 0;
+        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid * 8] : 0;
         if (!nm) nm = ps3_hle_ctx_name(r->num);
         snprintf(b, cap, "HLE 0x%08X %s", r->num, nm ? nm : "?");
     } else snprintf(b, cap, "running guest code");
@@ -1795,7 +1795,7 @@ static void fz_obj_str(const ps3_fz_rec* r, int tid, char* b, size_t cap)
         default: break;
         }
     } else if (r->kind == 2) {
-        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid] : 0;
+        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid * 8] : 0;
         if (!nm) nm = ps3_hle_ctx_name(r->num);
         if (nm && (!strcmp(nm, "sys_lwmutex_lock") || !strcmp(nm, "sys_lwmutex_trylock")) && r->a[0])
             snprintf(b, cap, "lwmutex 0x%08X owner %u recur %u timeout %u us", r->a[0], vm_read32(r->a[0]),

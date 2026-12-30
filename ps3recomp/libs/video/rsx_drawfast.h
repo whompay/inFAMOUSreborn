@@ -9,7 +9,7 @@
 typedef struct WfCtx {
     __attribute__((aligned(64))) D3D12DrawRecord t;                /* everything that does not change from draw to draw */
     int ok;                                                        /* cleared by the decoder when another register is written */
-    int fpok, sampok, dlq, dlcomp, note;
+    int fpok, sampok, dlq, dlcomp, note, lift;
     u64 pdplan;                                                    /* rsx_picdraw.h: what a vertex consists of, 0 = not worked out */
     u32 map_gen, nrun; int vsi; u32 vsh; const VPVSEntry* ve;
     struct { u16 a, n; } run[260];
@@ -180,6 +180,7 @@ static int wf_build(BackendCtx* bc, WfCtx* W, const rsx_state* st)
         if (W->dlq) rsx_dlss_jitter_ndc(&e[4], &e[5]);
     }
 #endif
+    W->lift = lift_of(dr); lift_apply(e, W->lift, vs[2], vo[2]);
     W->fpok = 0; W->sampok = 0; W->pdplan = 0; W->ok = 1; W->n_build++;
     return 1;
 }
@@ -240,10 +241,10 @@ static void wf_consts_rec(BackendCtx* bc, WfCtx* W, const rsx_state* st, D3D12Dr
 #endif
     rsx_state* const sw = (rsx_state*)st; const int chg = sw->vertex_constants_dirty; if (chg) sw->vertex_constants_dirty = 0;
     if (!chg && s_vcb_ve == (const void*)ve && s_vcb_hash == W->vsh && s_vcb_vs == W->vsi && slot > s_vcb_slot && s_vcb_frame == s_frame_no && s_vcb_par == s_d3d.vp_parity &&
-        s_vcb_dq == W->dlq && !memcmp(W->zin, s_vcb_z, sizeof W->zin)) { dr->vcb_slot = s_vcb_slot; s_vcb_hit++; return; }
+        s_vcb_dq == (W->dlq | W->lift) && !memcmp(W->zin, s_vcb_z, sizeof W->zin)) { dr->vcb_slot = s_vcb_slot; s_vcb_hit++; return; }
     s_vcb_full++;
     s_vcb_slot = slot; s_vcb_frame = s_frame_no; s_vcb_par = s_d3d.vp_parity; s_vcb_vs = W->vsi; s_vcb_ve = ve; s_vcb_hash = W->vsh; memcpy(s_vcb_z, W->zin, sizeof W->zin);
-    s_vcb_dq = W->dlq; s_vcb_sh_ok = 0;
+    s_vcb_dq = W->dlq | W->lift; s_vcb_sh_ok = 0;
     char* const dst = vcb_cpu(s_d3d.vp_parity, slot);
     for (u32 k = 0; k < W->nrun; k++) wf_wc_copy(dst + (size_t)W->run[k].a * 16u, (const char*)st->vertex_constants[W->run[k].a], (size_t)W->run[k].n * 16u);
     wf_wc_copy(dst + RSX_MAX_VERTEX_CONSTANTS * 16, (const char*)W->epi, 32);

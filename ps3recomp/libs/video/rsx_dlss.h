@@ -7,9 +7,8 @@
  *   DLSS_MODE=dlaa (default): the game renders at its normal internal resolution and DLSS replaces the aliased image
  *     with a temporally anti-aliased one of the same size.
  *   DLSS_MODE=quality | balanced | performance (| ultra): upscaling. The game renders at 67 / 58 / 50 (/ 33) % of the
- *     output size (RES_SCALE), never below the PS3's own 720p, and DLSS rebuilds the full-size image. The HUD is
- *     drawn by the game at the render size too; it is laid over DLSS's output enlarged smoothly. Frames DLSS does not
- *     run on (menus, loading screens, video) are enlarged bilinear.
+ *     output size (RES_SCALE), never below the PS3's own 720p, and DLSS rebuilds the full-size image. The HUD and the
+ *     menus are drawn at the output size on top of it (rsx_hudnative.h; HUD_NATIVE=0: at the render size, enlarged).
  *
  * What the backend provides:
  *   - record time (FIFO thread): every draw that rasterizes the main 3D scene gets a sub-pixel camera jitter
@@ -149,6 +148,16 @@ void  rsx_dlss_objmv_set(struct ID3D12Resource* mv);
 int   rsx_dlss_frame_end(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* backbuffer,
                          uint32_t w, uint32_t h, struct ID3D12Resource* fin, size_t rtv);
 int   rsx_dlss_direct(void);
+/* The HUD at the output size (rsx_hudnative.h). native_ok: everything is there for an output of w x h. scene_frame: the batch being
+ * executed holds a scene the upscaler works on. native_scene: right after the composite -- the display buffer (render size) goes
+ * through the upscaler into the backbuffer (RENDER_TARGET), always filled afterwards. native_end: instead of rsx_dlss_frame_end;
+ * scene = native_scene ran. hud_native: HUD_NATIVE, not 0. collects: camera and objects of every scene draw are noted. */
+int   rsx_dlss_native_ok(uint32_t w, uint32_t h);
+int   rsx_dlss_scene_frame(void);
+void  rsx_dlss_native_scene(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* display, uint32_t* state, struct ID3D12Resource* backbuffer, size_t rtv);
+void  rsx_dlss_native_end(struct ID3D12GraphicsCommandList* cl, int scene);
+int   rsx_dlss_hud_native(void);
+int   rsx_dlss_collects(void);
 /* A full-screen overlay without depth writes is drawn a second time into the scene DLSS works on, instead of being carried over from
  * two copies of the picture (rsx_dlss_capture_overlay). Returns 0 when there is no such scene; the caller restores its target. */
 int   rsx_dlss_overlay_target(struct ID3D12GraphicsCommandList* cl, size_t* rtv);

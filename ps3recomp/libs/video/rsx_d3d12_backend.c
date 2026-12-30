@@ -998,9 +998,22 @@ static float s_out_scale = 1.0f;
 #define BBW (s_outw ? s_outw : RBW)
 #define BBH (s_outh ? s_outh : RBH)
 static u32 s_shd_dim = 1024u;   /* SHADOW_RES (rsx_gfxset.h): only the shadow maps are 1024x1024 */
+static int s_map_res = 1;       /* MAP_RES */
+static u32 hud_height(void)     /* the output size with an upscaler as well (rsx_hudnative.h) */
+{
+#ifdef PS3RECOMP_DLSS
+    if (s_outh && rsx_dlss_hud_native()) return s_outh;
+#endif
+    return RBH;
+}
 static void res_scale_dims(u32* w, u32* h)
 {
     if (*w == 1024u && *h == 1024u) { *w = *h = s_shd_dim; return; }
+    /* the minimap (256x256) and the big map (896x512) are drawn into pictures of their own first: they grow with the size the HUD is
+     * drawn at, so on the screen they keep the share they have at 720p, where nothing changes. MAP_RES=0 = the game's size. */
+    if (s_map_res && ((*w == 256u && *h == 256u) || (*w == 896u && *h == 512u))) {
+        const u32 hh = hud_height(); if (hh > s_d3d.height) { *w = (*w * hh / s_d3d.height + 1u) & ~1u; *h = (*h * hh / s_d3d.height + 1u) & ~1u; }
+        return; }
     if (s_res_scale > 1.0f && s_bbw && *w == s_d3d.width && *h == s_d3d.height) { *w = s_bbw; *h = s_bbh; }
 }
 #include "rsx_particle_resolution.h"
@@ -7544,10 +7557,10 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
     }
     /* local: our controller icons (rsx_padicons.h): larger than the game's picture and with levels of their own */
     const PiPic* _pi = NULL; int _pii = 0;
-    if (!_kg_src && !_pmi && dxt && !cube && s_pi_show >= 0 && basef == 0x88u && (w == 512u || w == 32u || w == 64u)) {
+    if (!_kg_src && !_pmi && dxt && !cube && (s_pi_show >= 0 || s_mapi_on) && basef == 0x88u && (w == 512u || w == 32u || w == 64u || w == 16u || w == 128u)) {
         const u32 _nb = blkrow * blkrows; _pii = pi_hit(w, h, basef, cube, tex_csum_faces(vm_base + off, _nb, 0));
         if (_pii) _kg_src = pi_take(_pii, vm_base + off, _nb, &_pi);
-        if (_pi) { static int _n = 0; if (_n < 60) { _n++; fprintf(stderr, "[PADICONS] picture %d (%ux%u -> %ux%u) from set %s (tex 0x%08X)%c", _pii - 1, w, h, _pi->W, _pi->H, s_pi_set[s_pi_show].name, off, 10); } }
+        if (_pi) { static int _n = 0; if (_n < 60) { _n++; fprintf(stderr, "[PADICONS] picture %d (%ux%u -> %ux%u) from %s (tex 0x%08X)%c", _pii - 1, w, h, _pi->W, _pi->H, _pii > MAPI_BASE ? "the map icons" : s_pi_set[s_pi_show].name, off, 10); } }
     }
     if (s_pi_nat || _pi) pi_note(off, _pi ? _pii : 0);
     const u32 _hw = _pi ? _pi->W : w, _hh = _pi ? _pi->H : h; rsx_tex_layout _htl = tl;   /* what the host resource gets */
@@ -8968,7 +8981,7 @@ static PiPos s_pi_pos[64]; static volatile LONG s_pi_posn = 0;
 static __declspec(noinline) void pi_rec(const rsx_state* st, const D3D12DrawRecord* dr)
 {
     const int ix = pi_ix(dr->tex[0].off), vi_ = dr->vs_idx;
-    if (ix <= PI_GLOW - 3 || t_ovl_n < 3 || t_ovl_n > 96) return;
+    if (ix <= PI_GLOW - 3 || ix > MAPI_BASE || t_ovl_n < 3 || t_ovl_n > 96) return;
     PiPos o = { dr, 0, 0, 0, 0 };
     if (vi_ >= 0 && vi_ < s_d3d.vp_vs_n && s_d3d.vp_vs[vi_].hash == 0x6D4ACD03u) {
         const float (*c)[4] = (const float (*)[4])st->vertex_constants;
@@ -9012,18 +9025,58 @@ static __declspec(noinline) int pi_var_of(u32 d, int u, u32 off)
     return best;
 }
 #ifdef PS3RECOMP_DLSS
+/* Dirt on planks, posters on walls: flat layers that lie exactly on another surface (depth test on, no depth write). The game holds
+ * them in front with a slightly different projection, by about 1.5 steps of the depth buffer. On the PS3 that is enough; here the
+ * last steps of the depth sum round a little differently (up to 2.5 steps), so in places the layer lost and flickered. Lifted by four
+ * more steps and 1/100000 of the distance: a sixth of a unit at 2,250 units, never visible as a gap.
+ * STICKER_LIFT=0 = as before; = a file: its first character, read once in 30 frames (test; 2 = 3 % of the distance). */
+#define LIFT_BIT 16                                                  /* beside the 0 / 1 of dlss_before: part of the VCB_DEDUP identity */
+static volatile float s_lift_rel = 1e-5f;                              /* 0.03 = test: shows what is lifted */
+static __declspec(noinline) int lift_of(const D3D12DrawRecord* dr)
+{
+    static volatile int on = -1; static const char* file = NULL; static volatile u32 seen = 0;
+    if (on < 0) { const char* e = getenv("STICKER_LIFT"); if (e && *e && (*e < '0' || *e > '9')) file = e; on = file || !e ? 1 : atoi(e) != 0; }
+    if (__builtin_expect(file != NULL, 0) && s_frame_no - seen >= 30u) { seen = s_frame_no; FILE* f = fopen(file, "rb"); if (f) { const int c = fgetc(f); fclose(f); if (c >= '0' && c <= '2') { on = c != '0'; s_lift_rel = c == '2' ? 0.03f : 1e-5f; } } }
+    if (!on || !dr || (dr->cull & 0x9F00u) != 0x8D00u || !dr->rt_off || !dr->zeta_off || dr->vp_w != s_d3d.width || dr->vp_h != s_d3d.height) return 0;   /* test on, no write, LEQUAL */
+    if (dr->blend && !(dr->vs_idx >= 0 && dr->vs_idx < s_d3d.vp_vs_n && s_d3d.vp_vs[dr->vs_idx].hash == 0x6B408F6Eu)) return 0;   /* glass, smoke, light: not layers */
+    return LIFT_BIT;
+}
+static __declspec(noinline) void lift_apply(float* e, int q, float zs, float zo)   /* e: posscale, posoffset (maybe upload memory, so not read) */
+{
+    if (!(q & LIFT_BIT) || zs == 0.0f) return;
+    const float rel = s_lift_rel, step = 4.0f / 16777216.0f;
+    e[2] = zs * (1.0f + rel); e[6] = zo * (1.0f + rel) - rel - step;
+}
+
 /* DLAA's share of vp_record_cb, in functions of their own that are always called: no new branch in there, or the recorded
  * optimisation profile (PORT_PGO) no longer fits it. First: every draw, also one that re-uses the constants of the one
  * before. 1 = the draw rasterizes the main scene (full-size target + depth, depth test on) and gets the frame's jitter. */
+#define TINT_VS 0x0F88BC54u
+static int dlss_is_tint(const rsx_state* st)   /* one triangle: are all four corners of the screen inside? */
+{
+    static int on = -1; if (on < 0) { const char* e = getenv("DLSS_TINT"); on = !(e && *e == '0'); }
+    if (!on || st->vertex_constants[467][0] != 1.0f) return 0;
+    float p[3][2];
+    for (u32 k = 0; k < 3; k++) { float v[4] = { 0, 0, 0, 1 }; rsx_fetch_attrib(st, 0, t_ovl_how ? read_guest_index(st, t_ovl_first + k) : t_ovl_first + k, v); p[k][0] = v[0]; p[k][1] = v[1]; }
+    const float a = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]), s = a < 0.0f ? -1.0f : 1.0f;
+    if (!(a * s > 1.0f)) return 0;
+    for (int c = 0; c < 4; c++) for (int k = 0; k < 3; k++) { const float x = c & 1 ? 0.99f : -0.99f, y = c & 2 ? 0.99f : -0.99f; const float* const q = p[k]; const float* const r = p[(k + 1) % 3];
+        if (s * ((r[0] - q[0]) * (y - q[1]) - (r[1] - q[1]) * (x - q[0])) < 0.0f) return 0; }
+    { static int n = 0; if (n < 3) { n++; fprintf(stderr, "[DLSS] frame %u: a colour over the whole picture (%g %g, %g %g, %g %g) counts as part of the scene%c", s_frame_no, p[0][0], p[0][1], p[1][0], p[1][1], p[2][0], p[2][1], 10); } }
+    return 1;
+}
 /* 1 = this draw lays a picture over the whole screen on the display buffer (inFamous: the dark screen corners of areas
- * without power, a stretched 9-slice panel drawn among the HUD). Only the game's 2D program (6D4ACD03): object matrix
- * c256..c259, then projection c263..c266, both as columns. Reads the corner points only if the first one lies on the
+ * without power, a stretched 9-slice panel drawn among the HUD). The game's 2D program (6D4ACD03): object matrix
+ * c256..c259, then projection c263..c266, both as columns; or one triangle over everything (0F88BC54, the points are screen
+ * positions already): the colour some cutscenes lay over the picture, after the HUD (DLSS_TINT=0 = not seen, as before). Reads the corner points only if the first one lies on the
  * screen's border. DLSS_OVL_LOG=1 lists them. */
 static int dlss_is_overlay(const rsx_state* st, const D3D12DrawRecord* dr)
 {
-    if (dr->rt_off || !dr->blend || t_ovl_n < 4 || t_ovl_n > 96 || dr->vp_w != s_d3d.width || dr->vp_h != s_d3d.height) return 0;
+    if (dr->rt_off || !dr->blend || t_ovl_n < 3 || t_ovl_n > 96 || dr->vp_w != s_d3d.width || dr->vp_h != s_d3d.height) return 0;
     const int vi_ = dr->vs_idx;
-    if (vi_ < 0 || vi_ >= s_d3d.vp_vs_n || s_d3d.vp_vs[vi_].hash != 0x6D4ACD03u) return 0;
+    if (vi_ < 0 || vi_ >= s_d3d.vp_vs_n) return 0;
+    if (t_ovl_n == 3) return s_d3d.vp_vs[vi_].hash == TINT_VS && dlss_is_tint(st);
+    if (s_d3d.vp_vs[vi_].hash != 0x6D4ACD03u) return 0;
     static int log = -1; if (log < 0) log = getenv("DLSS_OVL_LOG") != NULL;
     const float (*c)[4] = (const float (*)[4])st->vertex_constants;
     float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
@@ -9209,9 +9262,9 @@ static void vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
         else vp_record_fp(slot, dr, dr ? dr->vertex_count : 0u);
     }
 #ifdef PS3RECOMP_DLSS
-    const int dlss_q = dlss_before(slot, st, dr);   /* DLAA: gets the jitter (part of the VCB_DEDUP identity) */
+    const int dlss_q = dlss_before(slot, st, dr) | lift_of(dr);   /* DLAA: gets the jitter (part of the VCB_DEDUP identity) */
 #else
-    const int dlss_q = pi_before(st, dr);
+    const int dlss_q = pi_before(st, dr) | lift_of(dr);
 #endif
     {   /* v219g VCB_DEDUP (default 1; 0 = off; ABX 0x8000000 = off for in-run A/B): skip writing this draw's VP
          * constant slot when it would be byte-identical to the last slot written in this batch -- same VS entry (same
@@ -9372,9 +9425,10 @@ static void vp_record_cb(u32 slot, int vs_idx, const D3D12DrawRecord* dr)
                vpx[0] = k; vpx[1] = k; vpx[4] = -ux * k; vpx[5] = -uy * k; } }
 
 #ifdef PS3RECOMP_DLSS
-    dlss_after(slot, vs_idx, st, dr, vpx, dlss_q);
-    if (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n && (u32)s_d3d.vp_vs[vs_idx].hash == WATER_VS) water_jitter(st, dr, dst, dlss_q);
+    dlss_after(slot, vs_idx, st, dr, vpx, dlss_q & 1);
+    if (vs_idx >= 0 && vs_idx < s_d3d.vp_vs_n && (u32)s_d3d.vp_vs[vs_idx].hash == WATER_VS) water_jitter(st, dr, dst, dlss_q & 1);
 #endif
+    lift_apply(vpx, dlss_q, vs_[2], vo_[2]);
 
     /* VPC_DUMP_FP=<hex fp>: for the first 3 draws using that fragment program,
      * print the vertex constants a world*viewproj VP reads (c256..c269, c464..c467),
@@ -11494,6 +11548,9 @@ static void gq_label_str(u64 lab, char* o, size_t on)
     const u32 w = (u32)(lab >> 44) & 0xFFFFF, h = (u32)(lab >> 24) & 0xFFFFF, nrt = (u32)(lab >> 8) & 0xF;
     snprintf(o, on, "%s %ux%u x%u%s", (lab & 0x10) ? "back" : "rt", w, h, nrt, (lab & 1) ? " +z" : "");
 }
+#ifdef PS3RECOMP_DLSS
+#include "rsx_hudnative.h"   /* the HUD at the output size */
+#endif
 /* frame start (cmd list just reset, previous frame finished on the GPU): fold the previous frame in */
 #include "rsx_perfhud.h"   /* GPU side of the detailed F1 counter */
 #include "rsx_pace.h"      /* even steps between the pictures with a frame rate limit */
@@ -13263,7 +13320,8 @@ static void render_frame_exec(void)
                         if (rq != 0xFFFFFFFFu && s_rf_map[d] <= rq) dlss_last_scene = d;
                         if (s_rf_map[d] == rc) dlss_composite = d;
                     }
-                dlss_ov_begin();
+                { const double t = hn_t(); hn_plan(dlss_composite); if (s_hn_log > 0) s_hn_ms[s_hn == 1][0] += hn_t() - t; }
+                if (s_hn) s_dlss_nov = s_dlss_ov2 = 0; else dlss_ov_begin();
             }
 #endif
             for (u32 d = 0; d < s_rf_count && d < MAX_DRAWS; d++) {
@@ -13345,6 +13403,9 @@ static void render_frame_exec(void)
                  * on offset alone and slots share offsets at different sizes,
                  * so the composite cannot just look the source up by address. */
                 if (want >= 0) { s_last_drawn_slot = want; s_last_drawn_off = dr->rt_off; }
+#ifdef PS3RECOMP_DLSS
+                if (s_hn_on && !dr->rt_off && want == s_hn_slot) want = -1;   /* rsx_hudnative.h: the back buffer */
+#endif
                 int wantm[3];
                 for (int _m = 0; _m < 3; _m++)
                     wantm[_m] = dr->rt_mrt[_m] ? (dr->mrt_slot[_m] >= 0 ? dr->mrt_slot[_m] : off_rt_latest(dr->rt_mrt[_m])) : -1;
@@ -13359,6 +13420,9 @@ static void render_frame_exec(void)
                         zs_init_if_needed(want_zs);
                         dsv_use = zs_dsv(want_zs);
                     }
+#ifdef PS3RECOMP_DLSS
+                    if (s_hn_on && want < 0) dsv_use = hn_dsv(dsv_use);
+#endif
                     D3D12_CPU_DESCRIPTOR_HANDLE rh[4];
                     UINT nrt = 1;
                     rh[0] = rtv_handle;
@@ -13444,6 +13508,9 @@ static void render_frame_exec(void)
                         zs_transition(want_zs, D3D12_RESOURCE_STATE_DEPTH_WRITE);
                         s_d3d.cmd_list->lpVtbl->ClearDepthStencilView(s_d3d.cmd_list, zs_dsv(want_zs),
                             cf, dr->clr_depth, (UINT8)dr->clr_stencil, 0, NULL);
+#ifdef PS3RECOMP_DLSS
+                        if (s_hn_on) hn_guest_clear(dr, cf);
+#endif
                         s_zs[want_zs].need_init = 0;
                         s_zs[want_zs].dirty = 1;
                         s_lsk_marked[want_zs] = 0;   /* v147: next coarse run re-marks the sky region from scratch */
@@ -13525,6 +13592,9 @@ static void render_frame_exec(void)
                         if (gw0 != vs_gw || gh0 != vs_gh || tw != vs_tw || th != vs_th) {   /* relay 15: worked out again only for another size */
                             u32 pw = gw0, ph = gh0;
                             particle_size(&pw, &ph);
+#ifdef PS3RECOMP_DLSS
+                            if (s_hn_on && cur_rt < 0) { pw = BBW; ph = BBH; }
+#endif
                             vs_gw = gw0; vs_gh = gh0; vs_tw = tw; vs_th = th;
                             vs_on = (pw != gw0 || ph != gh0) && pw == (u32)tw && ph == (u32)th; vs_x = (float)pw / gw0; vs_y = (float)ph / gh0;
                         }
@@ -13754,8 +13824,12 @@ static void render_frame_exec(void)
                     D3D12_CPU_DESCRIPTOR_HANDLE bh = cur_rt >= 0 ? off_rt_rtv(cur_rt) : rtv_handle;
                     s_d3d.cmd_list->lpVtbl->OMSetRenderTargets(s_d3d.cmd_list, 1, &bh, FALSE, &od);
                 }
-                if (d == dlss_composite) {   /* post-processed scene on the display buffer, HUD not drawn yet */
-                    rsx_gq_step(GS_SCENE);
+                if (d == dlss_composite && s_hn == 1 && cur_rt == s_hn_slot) {   /* the upscaler now, the HUD on top of its picture; every binding is void */
+                    { const double t = hn_t(); hn_scene(fi, rtv_handle); s_hn_t2 = hn_t(); s_hn_ms[1][1] += s_hn_t2 - t; }
+                    cur_srv = cur_vcb = cur_fcb = ~(u64)0; memset(&cur_vbv, 0, sizeof cur_vbv); cur_ir = NULL; cur_vchunk = cur_sref = 0xFFFFFFFFu; cur_samp = -1;
+                    cur_rt = -99; cur_zs = -2; cur_m[0] = cur_m[1] = cur_m[2] = -1;
+                } else if (d == dlss_composite) {   /* post-processed scene on the display buffer, HUD not drawn yet */
+                    rsx_gq_step(GS_SCENE); if (s_hn_log > 0) s_hn_t2 = hn_t();
                     s_dlss_disp = cur_rt;
                     if (cur_rt >= 0 && cur_rt < MAX_OFF_RTS && s_d3d.off_rt[cur_rt].res) {
                         u32 rst = (u32)s_d3d.off_rt[cur_rt].st;
@@ -13842,6 +13916,10 @@ static void render_frame_exec(void)
               } }
             rsx_gq_step(GS_FIN);
             s_bp_last_slot = last_disp_slot; s_bp_last_drawn = disp_drawn;   /* v103A [BLACK]: the buffer presented */
+#ifdef PS3RECOMP_DLSS
+            if (s_hn_log > 0 && s_hn_t2 > 0.0) { s_hn_ms[s_hn == 1][2] += hn_t() - s_hn_t2; s_hn_tn[s_hn == 1]++; s_hn_t2 = 0.0; }
+            if (s_hn_on) cur_rt = 0x7FFF; else   /* on the back buffer already */
+#endif
             if (last_disp_slot >= 0 && s_d3d.off_rt[last_disp_slot].res &&
                 s_d3d.off_rt[last_disp_slot].w == RBW && s_d3d.off_rt[last_disp_slot].h == RBH &&
                 s_d3d.off_rt[last_disp_slot].dxgi == (u32)DXGI_FORMAT_R8G8B8A8_UNORM) {
@@ -14091,7 +14169,9 @@ skip_dump_consider: ;
     composite_present(fi);
 #ifdef PS3RECOMP_DLSS
     if (s_rf_present) { extern void rsx_hide_load(double, unsigned); rsx_hide_load(s_gpu_waited, (unsigned)s_dbg_last_draws); s_gpu_waited = 0; }
-    if (s_rf_present && rsx_dlss_active()) {   /* DLAA over the finished game image, before the port's overlay */
+    const double hn_t0 = hn_t(); const int hn_way = s_hn == 1;
+    if (hn_end()) rsx_hide_record(s_d3d.cmd_list, s_rx_batch);   /* rsx_hudnative.h */
+    else if (s_rf_present && rsx_dlss_active()) {   /* DLAA over the finished game image, before the port's overlay */
         rsx_gq_step(GS_OM); rsx_dlss_objmv_set(om_pass(s_d3d.cmd_list));
         const int fin = s_fin_slot; s_fin_slot = -1;
         D3D12_CPU_DESCRIPTOR_HANDLE bh; RSX_D3D12_CPU_HEAP_START(s_d3d.rtv_heap)(s_d3d.rtv_heap, &bh); bh.ptr += fi * s_d3d.rtv_descriptor_size;
@@ -14105,6 +14185,7 @@ skip_dump_consider: ;
         rsx_gq_step(GS_OM); rsx_dlss_objmv_set(om_pass(s_d3d.cmd_list));
         rsx_hide_record(s_d3d.cmd_list, s_rx_batch);
     }
+    if (s_hn_log > 0 && s_rf_present) s_hn_ms[hn_way][3] += hn_t() - hn_t0;
 #endif
     rsx_gq_step(GS_UI);
     /* In-game system dialogs (cellMsgDialog) drawn over the finished frame -- rsx_ui_overlay.c. */

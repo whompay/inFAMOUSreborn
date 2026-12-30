@@ -1358,9 +1358,14 @@ fn make_shortcut(lnk: &Path, target: &Path, cwd: &Path) -> Result<(), String> {
     }
 }
 
+/// The full path as Explorer needs it: with a `/` in it, Explorer opens the Documents folder instead.
+fn shown_path(p: &Path) -> PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
 pub fn open_folder(p: &Path) {
     #[cfg(windows)]
-    let _ = Command::new("explorer").arg(p).spawn();
+    let _ = Command::new("explorer").arg(shown_path(p)).spawn();
     #[cfg(not(windows))]
     let _ = Command::new("xdg-open").arg(p).spawn();
 }
@@ -1375,6 +1380,16 @@ pub fn open_url(u: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn folder_paths_for_explorer_have_no_slashes() {
+        let saves = crate::saves::Folders::new(Path::new(r"C:\Games\in Famous"), None).saves;
+        let want = r"C:\Games\in Famous\gamedata\dev_hdd0\home\00000001\savedata";
+        assert_eq!(shown_path(&saves).to_str(), Some(want));
+        let got = shown_path(Path::new("C:/Games/x/infamous-recomp"));
+        assert_eq!(got.to_str(), Some(r"C:\Games\x\infamous-recomp"));
+    }
 
     #[test]
     fn folders_that_must_not_be_overwritten() {

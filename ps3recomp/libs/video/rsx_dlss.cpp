@@ -634,14 +634,16 @@ const char* kCSBlit =
 
 /* The last step in one full-screen draw straight into the backbuffer: t0 = the upscaler's output, t1 = the scene before the HUD,
  * t2 = the finished frame, read from the display buffer itself. V 0: same size, V 1: the HUD enlarged (as kCSMerge), V 2: only the
- * finished frame, enlarged (as kCSBlit). Replaces a copy of the finished frame, the merge over s_out and the copy of s_out. */
+ * finished frame, enlarged (as kCSBlit), V 3: only the upscaler's output, for the HUD to be drawn on (rsx_hudnative.h). Replaces a copy of the finished frame, the merge over s_out and the copy of s_out. */
 const char* kFin =
     "cbuffer K : register(b0) { float4 d; };\n"   /* render size, output size */
     "Texture2D<float4> ou : register(t0); Texture2D<float4> sc : register(t1); Texture2D<float4> hu : register(t2);\n"
     "float4 vs(uint id : SV_VertexID) : SV_Position { float2 t = float2((id << 1) & 2, id & 2); return float4(t * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
     "float4 ps(float4 p : SV_Position) : SV_Target {\n"
     "  const int3 u = int3(p.xy, 0);\n"
-    "#if V == 0\n"
+    "#if V == 3\n"
+    "  return ou.Load(u);\n"
+    "#elif V == 0\n"
     "  const float3 h = hu.Load(u).rgb;\n"
     "  return float4(any(abs(sc.Load(u).rgb - h) > 0.5 / 255.0) ? h : ou.Load(u).rgb, 1);\n"
     "#else\n"
@@ -662,7 +664,7 @@ const char* kFin =
     "#endif\n"
     "}\n";
 ID3D12RootSignature* s_fin_rs = nullptr;
-ID3D12PipelineState* s_fin_pso[3] = {};
+ID3D12PipelineState* s_fin_pso[4] = {};
 ID3D12DescriptorHeap* s_in_rtv = nullptr;   /* s_in as a target: overlays are drawn into it as well */
 int s_zflip = 0;                            /* which of the two depth buffers is this frame's (s_dz) */
 int build_fin()
@@ -680,7 +682,7 @@ int build_fin()
     if (FAILED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &err))) { if (err) err->Release(); return 0; }
     HRESULT hr = s_dev->CreateRootSignature(0, sig->GetBufferPointer(), sig->GetBufferSize(), IID_PPV_ARGS(&s_fin_rs)); sig->Release();
     if (FAILED(hr)) return 0;
-    for (int v = 0; v < 3; v++) {
+    for (int v = 0; v < 4; v++) {
         const char num[2] = { (char)('0' + v), 0 }; const D3D_SHADER_MACRO m[] = { { "V", num }, { nullptr, nullptr } }; ID3DBlob* ps = nullptr;
         if (!vs && FAILED(D3DCompile(kFin, strlen(kFin), "fin_vs", m, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vs, nullptr))) return 0;
         if (FAILED(D3DCompile(kFin, strlen(kFin), "fin_ps", m, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &ps, &err))) {
@@ -1185,7 +1187,7 @@ void rsx_dlss_note_many(uint32_t n, uint32_t last_index, uint32_t zeta_off)
 }
 
 /* v243K: 1 when DLSS / FSR or the probe is configured; the backend skips all per-draw hooks otherwise. */
-int rsx_dlss_hooks_on(void) { cfg_load(); return ((g.mode && g.backend != 2) || g.probe || s_watch) ? 1 : 0; }
+int rsx_dlss_hooks_on(void) { cfg_load(); return ((g.mode && (g.backend != 2 || rsx_dlss_hud_native())) || g.probe || s_watch) ? 1 : 0; }   /* FSR 1.0: only to know where the scene ends */
 
 void rsx_dlss_handoff(int present)
 {
@@ -1235,15 +1237,15 @@ void rsx_dlss_handoff(int present)
 
 uint32_t rsx_dlss_exec_zeta(void) { return s_exec.zeta; }
 int rsx_dlss_exec_cam(float* m16) { memcpy(m16, s_exec.cam, 64); return s_exec.cam_valid; }
-uint32_t rsx_dlss_exec_last_scene_draw(void) { return rsx_dlss_active() || s_watch ? s_exec.last_q : 0xFFFFFFFFu; }
-uint32_t rsx_dlss_exec_composite_draw(void) { return rsx_dlss_active() && !s_watch ? s_exec.composite : 0xFFFFFFFFu; }
+uint32_t rsx_dlss_exec_last_scene_draw(void) { return (rsx_dlss_active() && g.backend != 2) || s_watch ? s_exec.last_q : 0xFFFFFFFFu; }
+uint32_t rsx_dlss_exec_composite_draw(void) { return rsx_dlss_active() && (g.backend == 2 ? rsx_dlss_hud_native() : !s_watch) ? s_exec.composite : 0xFFFFFFFFu; }
 int rsx_dlss_exec_overlays(const uint32_t** idx)
 {
     /* DLSS_OVERLAY=0: off (full-screen overlays count as HUD, as before); =<file>: its first character, read twice a second (test) */
     static int on = -1; static const char* file = nullptr; static uint64_t t0 = 0;
     if (on < 0) { const char* e = getenv("DLSS_OVERLAY"); on = !(e && !strcmp(e, "0")); if (e && strlen(e) > 1) file = e; }
     if (file && GetTickCount64() - t0 > 500) { t0 = GetTickCount64(); if (FILE* f = fopen(file, "rb")) { on = fgetc(f) != '0'; fclose(f); } }
-    *idx = s_exec.ovl; return on && rsx_dlss_active() && !s_watch ? s_exec.novl : 0;
+    *idx = s_exec.ovl; return on && rsx_dlss_active() && g.backend != 2 && !s_watch ? s_exec.novl : 0;
 }
 
 /* The render-size colour snapshots must match the render size DLSS was set up for. */
@@ -1264,7 +1266,7 @@ static int capture_ok(ID3D12Resource* src, const char* what)
 
 void rsx_dlss_capture_color(ID3D12GraphicsCommandList* cl, ID3D12Resource* src, uint32_t* state)
 {
-    if (!rsx_dlss_active() || !cl || !src || !state) return;
+    if (!rsx_dlss_active() || g.backend == 2 || !cl || !src || !state) return;
     if (!capture_ok(src, "display buffer")) return;
     D3D12_RESOURCE_STATES st = (D3D12_RESOURCE_STATES)*state;
     const D3D12_RESOURCE_STATES orig = st;
@@ -1441,6 +1443,7 @@ int fsr1_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb)
     return 1;
 }
 
+static int s_native = 0;   /* the HUD comes later, drawn onto the backbuffer at its own size (rsx_hudnative.h): nothing to merge */
 /* One DLSS frame into the backbuffer. Returns 0 when DLSS did not run (nothing written to the backbuffer). */
 int dlss_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb, ID3D12Resource* fin, D3D12_CPU_DESCRIPTOR_HANDLE rtv)
 {
@@ -1451,7 +1454,7 @@ int dlss_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb, ID3D12Resource
         static int n = 0; if (n++ < 3) fprintf(stderr, "[DLSS] no scene depth snapshot this frame -- skipped%c", 10);
         s_hist_ok = 0; return 0;
     }
-    if (up && !s_fsnap && !fin) { s_hist_ok = 0; return 0; }   /* no finished frame to merge the HUD from */
+    if (up && !s_fsnap && !fin && !s_native) { s_hist_ok = 0; return 0; }   /* no finished frame to merge the HUD from */
     s_zsnap = 0;
     ID3D12Resource* const zs = s_zcopy;
     if (!build_pipeline() || !ensure_resources()) { fail("DLSS resources", 0); return 0; }
@@ -1476,7 +1479,8 @@ int dlss_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb, ID3D12Resource
     rsx_gq_step(23);
     const int merge = s_csnap;
     s_csnap = 0;
-    if (fin) {   /* the finished frame is read where it is */
+    if (s_native) {
+    } else if (fin) {   /* the finished frame is read where it is */
         if (!merge) {
             D3D12_RESOURCE_STATES fst = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
             barrier(cl, fin, fst, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -1644,8 +1648,8 @@ int dlss_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb, ID3D12Resource
     }
 #endif
     rsx_gq_step(26);
-    if ((merge && !fin) || g.debug_mv) bind_compute(cl, k);   /* the upscaler left its own heaps and state on the list */
-    if (merge && !fin) {   /* 3b. the HUD back on top (output size; enlarged smoothly when upscaling) */
+    if ((merge && !fin && !s_native) || g.debug_mv) bind_compute(cl, k);   /* the upscaler left its own heaps and state on the list */
+    if (merge && !fin && !s_native) {   /* 3b. the HUD back on top (output size; enlarged smoothly when upscaling) */
         cl->SetPipelineState(s_pso_merge);
         uav_barrier(cl, s_out);
         cl->Dispatch((ow + 7) / 8, (oh + 7) / 8, 1);
@@ -1673,7 +1677,7 @@ int dlss_frame(ID3D12GraphicsCommandList* cl, ID3D12Resource* bb, ID3D12Resource
 
     rsx_gq_step(28);
     /* 4. out -> back buffer */
-    if (fin && merge) draw_fin(cl, up ? 1 : 0, fin, rtv); else out_to_backbuffer(cl, bb);
+    if (s_native) draw_fin(cl, 3, s_in, rtv); else if (fin && merge) draw_fin(cl, up ? 1 : 0, fin, rtv); else out_to_backbuffer(cl, bb);
 
     if (s_exec.cam_valid) { memcpy(s_prev_cam, s_exec.cam, 64); s_prev_cam_valid = 1; } else s_prev_cam_valid = 0;
     s_hist_ok = 1;
@@ -1849,6 +1853,41 @@ extern "C" int rsx_dlss_frame_end(ID3D12GraphicsCommandList* cl, ID3D12Resource*
 #endif
     return ran;
 }
+
+/* The HUD at the output size (rsx_hudnative.h): the upscaler runs in the middle of the frame, on the finished scene. */
+extern "C" int rsx_dlss_native_ok(uint32_t w, uint32_t h)
+{
+    return rsx_dlss_active() && w == s_out_w && h == s_out_h && (g.backend != 2 || upscaling()) && build_pipeline() && ensure_resources() && build_fin();   /* FSR 1.0 needs that step only here */
+}
+extern "C" int rsx_dlss_scene_frame(void) { return s_exec.qualifying >= (g.backend == 2 ? 1u : 50u); }
+static int s_native_ran = 0;
+extern "C" void rsx_dlss_native_scene(ID3D12GraphicsCommandList* cl, ID3D12Resource* display, uint32_t* state, ID3D12Resource* bb, size_t rtv_)
+{
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv; rtv.ptr = rtv_;
+    s_fsnap = 0; s_native_ran = 1;
+    if (g.backend == 2) {
+        D3D12_RESOURCE_STATES st = (D3D12_RESOURCE_STATES)*state; const D3D12_RESOURCE_STATES orig = st;
+        barrier(cl, display, st, D3D12_RESOURCE_STATE_COPY_SOURCE); rsx_dlss_capture_finished(cl, display); barrier(cl, display, st, orig);
+        if (!fsr1_frame(cl, bb)) upscale_fallback(cl, bb);
+        s_fsnap = 0;
+        return;
+    }
+    rsx_dlss_capture_color(cl, display, state);
+    s_native = 1; s_native_ran = dlss_frame(cl, bb, nullptr, rtv); s_native = 0; s_csnap = 0;
+    if (!s_native_ran) draw_fin(cl, 2, s_in, rtv);   /* the scene as it is, enlarged; the HUD follows all the same */
+}
+extern "C" void rsx_dlss_native_end(ID3D12GraphicsCommandList* cl, int scene)
+{
+    if (!scene) { s_hist_ok = 0; s_zsnap = 0; }   /* a menu, a loading screen, a video: as dlss_frame */
+    s_csnap = s_fsnap = 0;
+#ifdef PS3RECOMP_FFX_FG
+    fg_frame(cl, scene && s_native_ran);
+#else
+    (void)cl;
+#endif
+}
+extern "C" int rsx_dlss_hud_native(void) { static int on = -1; if (on < 0) { const char* e = getenv("HUD_NATIVE"); on = !(e && !strcmp(e, "0")); } return on; }
+extern "C" int rsx_dlss_collects(void) { return collecting(); }
 
 /* A live change of the upscaler or of the sizes (see rsx_dlss.h). */
 extern "C" int rsx_dlss_fg_on(void)

@@ -56,6 +56,8 @@ packages = ["numpy", "Pillow"]
 
 # Files produced from the game. They are never published; the pipeline below regenerates them
 # on the player's machine and installer/patches/ turns them into the port's maintained versions.
+# A new hand-written file must NOT go under infamous-recomp/spu/: the updater of an older version decides with its own
+# copy of this list, takes the file for a generated one and leaves it out. Put it into infamous-recomp/ and include it.
 [generated]
 include = [
   "infamous-recomp/recompiled/",
@@ -66,6 +68,7 @@ include = [
   "infamous-recomp/assets/kbm_icons.bin",
   "infamous-recomp/assets/kbm_prompts.bin",
   "infamous-recomp/assets/pad_icons.bin",
+  "infamous-recomp/assets/map_icons.bin",
   "infamous-recomp/assets/font_icons_l0.bin",
 ]
 exclude = [
@@ -141,6 +144,7 @@ loose = [
   "infamous-recomp/assets/kbm_icons.bin",
   "infamous-recomp/assets/kbm_prompts.bin",
   "infamous-recomp/assets/pad_icons.bin",
+  "infamous-recomp/assets/map_icons.bin",
 ]
 # Small files whose patch may legitimately replace most of the content (no game code in them).
 full_patch_ok = [
@@ -287,6 +291,15 @@ optional = true
 outputs = ["infamous-recomp/assets/pad_icons.bin"]
 
 [[step]]
+id = "map-icons"
+title = "Map icons"
+note = "Draws this version's own sharper symbols for the map and minimap."
+cwd = "{port}/tools"
+run = ["{python}", "make_map_icons.py"]
+optional = true
+outputs = ["infamous-recomp/assets/map_icons.bin"]
+
+[[step]]
 id = "kbm-prompts-xpp"
 title = "HUD prompt textures: unpack core.xpp"
 run = ["{python}", "{port}/tools/psarc.py", "{usrdir}/cache/psarc/install1/infamous1.psarc_s", "extract", "core.xpp", "{work}/xpp"]
@@ -315,7 +328,7 @@ configure = ["{cmake}", "-S", "{port}", "-B", "{port}/build-install", "-G", "Nin
              "-DPORT_PPU_MEMLEAN=ALL",
              # PGO profile written by LLVM 19 (Visual Studio 2022's clang-cl). CMakeLists.txt probes the
              # compiler with it at configure time and builds without PGO if it cannot read the profile.
-             "-DPORT_PGO=USE", "-DPORT_PGO_PROFILE={installer}/pgo/performance-r19.profdata",
+             "-DPORT_PGO=USE", "-DPORT_PGO_PROFILE={installer}/pgo/performance-r20.profdata",
              "-DPORT_PGO_BASENAMES=ON",
              "-DPORT_LTO=ON", "-DPORT_SPU_MERGE=ON",
              "-DPORT_PPU_VR=ALL", "-DPORT_PPU_MEMLEAN_LIST={port}/tools/v300_mem_all.txt",
@@ -401,7 +414,7 @@ exclude = [
   "installer/launcher-preview.png",
 ]
 keep = [
-  "installer/pgo/performance-r19.profdata",
+  "installer/pgo/performance-r20.profdata",
   # Published for self-update: mapped to installer/infamous-installer.exe and inFamous.exe.
   "installer/bin/infamous-installer.exe", "installer/bin/infamous-launch.exe",
   # only the build files the tree needs ("**/CMakeLists.txt" also pulled in excluded folders that have one)
