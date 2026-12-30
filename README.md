@@ -17,9 +17,14 @@ subtitles for the TV broadcasts are the words spoken in them.
 
 ## What this version changes
 
+The newest version is **test version 5.5** ([download and release notes](https://github.com/dombom645/inFAMOUSreborn-tuned/releases/tag/tuned-test5.5)). New in it are the TV
+broadcasts in the corner, the sharper HUD and maps, the Parkour Grab Search setting, more speed and a list of fixes. This page
+describes what is different from the original port.
+
 **Speed**
 - **Much higher frame rates.** On the test PC (8-core CPU, RTX 4060 Ti, 1080p) the busy plaza at the start went from 38.5 fps
-  in the original to about 140 fps, measured the same way in both. Other PCs will see other numbers.
+  in the original to about 140 fps, measured the same way in both. Test version 5.5 added about 10% there (without a frame rate
+  limit). Other places gain less; a heavy street showed no clear difference. Other PCs will see other numbers.
 - **Less CPU work.** With a frame rate limit that means a less busy CPU. [How it runs with fewer
   cores](#fewer-cpu-cores-simulated) is below.
 - **4K:** about 130 fps with DLSS Quality and about 100 fps with DLAA at the same plaza.
@@ -36,7 +41,7 @@ subtitles for the TV broadcasts are the words spoken in them.
 - **Skip Covered Scenery** (on by default): scenery that stands fully behind buildings is not drawn, which raises the frame rate
   when the CPU is the limit. It still needs more testing, so switch it off if you have problems.
 - **Parkour Grab Search:** how often the game looks for something to grab while Cole is in the air. Fewer searches save CPU time in
-  jumps. The original port searches every frame, and that is still the default.
+  jumps. The default is every frame, as in the original port. If something feels off, try 30 or 60.
 - **Low Latency:** the picture follows the controller sooner, with NVIDIA Reflex as an extra choice on cards that have it.
 - **DLSS / DLAA and newer FSR** can be added from the launcher ([see below](#dlss-and-fsr-optional)), and moving things look
   better with DLSS / DLAA than in the original. FSR 1.0 is built in.
@@ -44,15 +49,17 @@ subtitles for the TV broadcasts are the words spoken in them.
   acceleration, skip intro. Graphics settings apply while you play, so you can see the change right away.
 
 **Also new**
-- **TV broadcasts in the corner:** when the news or the TV Jacker come on a TV near you, the broadcast plays in the top right corner
-  as well, with clear sound, so you can keep walking. Ads and cartoons stay on the TVs. The setting **TV Broadcasts** switches back to
-  the original way. With the game in English there are subtitles for these broadcasts too, which the original does not have; the
-  game's own **Subtitles** option turns them on and off. They were written down by ear with the help of speech recognition, so a
-  word may be wrong here and there. The text is in `infamous-recomp\tv_subs\en.txt`.
+- **TV broadcasts in the corner**, inspired by inFamous 2: when the news or the TV Jacker come on a TV near you, the broadcast is
+  also shown in the top right corner, so you can keep walking. Its sound is centered then, instead of coming from a point in the
+  game world. Ads and cartoons stay on the TVs. The setting **TV Broadcasts** switches back to the original way.
+
+  With the game in English there are subtitles for these broadcasts too, which the original does not have; the game's own
+  **Subtitles** option turns them on and off. They were transcribed with a speech recognition program and reviewed by hand, so
+  there may still be wrong words or problems with the timing. The text is in `infamous-recomp\tv_subs\en.txt`.
 
   ![The TV Jacker in the top right corner, with a subtitle](docs/tv-corner.jpg)
 - **Sharper HUD, menus and maps:** they are drawn at the full output resolution, with DLSS and FSR too, and the map symbols have been
-  redrawn in the original look (**Map Icons**).
+  redrawn in the original look. If you would like the old icons back, turn off **Map Icons** in the Graphics settings.
 - **Saving and loading inside the game's own menu** instead of a Windows box. Stay on a save for a second to see its details.
   Starting a New Game from the pause menu still shows a box over the game to confirm the save.
 - **Button icons for your controller:** DualShock 3 and 4, DualSense, Xbox 360, One and Series, and Switch Pro. The game picks
@@ -62,22 +69,35 @@ subtitles for the TV broadcasts are the words spoken in them.
 - **One launcher** that also installs the game, with pages for settings, mods, saves with backups, and updates.
 - **The US disc** works too, not only the European one.
 
-**Fixes:** the game freezing in the middle of the Warren with more than 8 detailed city blocks, the big map moving too fast at
-high frame rates, missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
-crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall, flickering building shadows and
-the picture standing still at long draw distances, flickering dirt and posters on walls, Continue loading an older autosave, a
-crash while saving destroying the save, wrong textures on some starts, and a controller being ignored when Windows lists
-another one first.
+**Fixed in test version 5.5**
+- The game could freeze in the middle of the Warren with more than 8 detailed city blocks. The game's own traffic code has room
+  for 16 traffic areas, and up to 18 come together there.
+- The big map moved too fast at high frame rates.
+- Frame rate drops when a part of the city behind you is unloaded.
+- Flickering dirt and posters on walls and floors.
+- With DLSS or DLAA, some cutscenes that lay a colour over the picture had no anti-aliasing.
+- The launcher's "Open folder" button could open the Documents folder instead.
+- By [Drakfix](https://github.com/Drakfix): scenes that were much too bright, the pink line around movies, crackling in loud
+  scenes, music that stayed silent at high frame rates, controllers, keyboard and mouse not working right after the start on some
+  PCs, a thread left over by every save that is loaded, and Setup with older versions of Visual Studio 2022.
 
-**This is a test version, and the whole game has not been tested yet.** So far the story up to the
-second island and all of the side missions on the first island have been completed on an Evil playthrough. Later missions
-may have unknown problems, and a Good playthrough has not been verified yet. If you find a problem, please report it
+**Fixed before that:** missing map markers and mission icons, a crash when buying upgrades, "device lost" crashes, chirps and
+crackling in the sound, Cole being thrown high into the air from the edge of a pillar or wall, flickering building shadows and
+the picture standing still at long draw distances, Continue loading an older autosave, a crash while saving destroying the save,
+wrong textures on some starts, and a controller being ignored when Windows lists another one first.
+
+**This is a test version, and the whole game has not been tested yet.** So far the story up to the second island has been
+completed, with all of the side missions on the first island done, on an Evil playthrough. Later missions may have unknown
+problems. A Good playthrough has not been verified yet and may reveal issues. If you find a problem, please report it
 [here](https://github.com/dombom645/inFAMOUSreborn-tuned/issues) and say which mission you were in.
 
-Known problems: the game froze once in a long session, and once the graphics card stopped responding while the pause menu was
+**Known problems:** the game froze once in a long session, and once the graphics card stopped responding while the pause menu was
 open. Neither cause has been found or reproduced.
 
 ## Install
+
+**Already have an earlier test version?** You don't need the file again. Start the game's launcher and use **Updates**. Your saves,
+settings and mods stay.
 
 1. Download **inFamous.exe** from the [Releases page](https://github.com/dombom645/inFAMOUSreborn-tuned/releases) and start it.
    Windows may warn about an unknown publisher, because the program is not signed.
@@ -126,10 +146,10 @@ There was no older PC to test on. Instead, cores of the test PC's CPU were switc
 | 4 / 8 | 113 fps | 83 fps |
 | 4 / 4 | 87 fps | 56 fps |
 
-This is a rough guide, not a promise. The cores that were left are still those of a fast, recent CPU with an unusually large 96 MB
-cache. **A real older CPU will be slower than this.** The numbers are from one place, the plaza at the start, at 1080p without a
-frame rate limit; other places can be heavier. They are higher than the number at the top of this page because that one was measured
-from outside the game, with a tool that takes some speed itself.
+This is a rough guide, not a promise. The cores that were left are still those of a fast, recent CPU with an unusually large
+96 MB cache. **A real older CPU will be slower than this.** The numbers are from one place, the plaza at the start, at 1080p
+without a frame rate limit; other places can be heavier. They were measured before test version 5.5. They are higher than the
+number at the top of this page because that one was measured from outside the game, with a tool that takes some speed itself.
 
 With all cores and a 60 fps limit the game kept fewer than 4 of the 16 threads busy.
 
@@ -161,7 +181,7 @@ to turn it off.
 
 **F12** opens the settings while you play, without the pause menu. **F1** shows the frame rate, a second press shows
 details (a graph of the frame times, the slowest 1% and 0.1%, graphics card, graphics memory and CPU use) and a third press
-hides it. If the frame rate often drops for a moment, try **Graphics Memory** on Reserved (Settings, Graphics).
+hides it. If the frame rate often drops for a moment, try **Graphics Memory** on Reserved (Settings, Video).
 **F11** switches full screen. **F3** to **F9** are test keys that are still active:
 F4, F5, F6 and F8 change how the city is drawn, and F3, F7 and F9 write test recordings into the game folder. If part
 of the city disappears after pressing **F4**, press it twice more.
