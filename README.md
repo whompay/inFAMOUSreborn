@@ -29,6 +29,10 @@ subtitles for the TV broadcasts are the words spoken in them.
 **New settings**
 - **Detailed City Blocks:** the original keeps the 8 nearest blocks in full detail and shows blurry stand-ins behind them. Up to
   16 are possible now. It costs frame rate, most of all from high up.
+
+  ![Before and after: 8 detailed city blocks as in the original, and 16](docs/city-blocks.webp)
+
+  Full size: [8 blocks](docs/city-blocks-8.jpg), [16 blocks](docs/city-blocks-16.jpg)
 - **Skip Covered Scenery** (on by default): scenery that stands fully behind buildings is not drawn, which raises the frame rate
   when the CPU is the limit. It still needs more testing, so switch it off if you have problems.
 - **Parkour Grab Search:** how often the game looks for something to grab while Cole is in the air. Fewer searches save CPU time in
