@@ -21,6 +21,8 @@ def py(tool, *args, cwd=None, out=None, show=False):
 
 def main():
     port, elf, work = (os.path.abspath(a) for a in sys.argv[1:4])
+    import fetch_handwritten
+    fetch_handwritten.run(os.path.dirname(port))     # an update from version 1.1 leaves some files out
     spu = os.path.join(port, 'spu')
     jobs = sorted(os.path.basename(d) for d in glob.glob(os.path.join(spu, 'jobmod_*')) if os.path.isdir(d))
 
