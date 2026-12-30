@@ -223,15 +223,26 @@ have not been tested. Please report problems.
 | `installer/generated.lock`, `generated-us.lock` | Hashes of the finished generated files, European and US release |
 | `infamous-recomp/spu/*/native.h`, `infamous-recomp/main_*.h` | Hand-written replacements for the heaviest parts of the game code |
 
+## Contributors
+
+- [dombom645](https://github.com/dombom645), who makes this fork.
+- [Drakfix](https://github.com/Drakfix), who fixed:
+  - scenes that were much too bright, and the pink line around movies
+  - crackling in loud scenes, and music that stayed silent at high frame rates
+  - controllers, keyboard and mouse not working right after the start on some PCs
+  - skipped cutscenes on the US disc, and green or wrong textures on some starts
+  - a thread left over by every save that is loaded
+  - Setup with older versions of Visual Studio 2022, and when it adds missing parts to it
+
+  Drakfix also found that the graphics code reserved far more room than it used at long draw distances, and that the game runs out
+  of room for its drawing commands there.
+
 ## Credits
 
 - [whompay and the contributors of inFAMOUSreborn](https://github.com/whompay/inFAMOUSreborn), who made the port this fork is based on.
 - [ps3recomp](https://github.com/sp00nznet/ps3recomp) by sp00nznet and
   contributors (see [ps3recomp/CONTRIBUTORS.md](ps3recomp/CONTRIBUTORS.md)).
 - [RPCS3](https://rpcs3.net), used to decrypt the game executable.
-- [Drakfix](https://github.com/Drakfix), who found that the graphics code reserved far more room than it used at long draw distances, and that
-  the game runs out of room for its drawing commands there, and who fixed skipped cutscenes on the US disc, green or wrong
-  textures on some starts, and Setup adding missing parts to Visual Studio 2022.
 - The controller icons use the font [Libre Franklin](https://github.com/googlefonts/Libre-Franklin) (SIL Open Font License,
   [text](infamous-recomp/tools/fonts/OFL.txt)).
 - DLSS is technology of NVIDIA, FSR of AMD. Neither company is connected with this project.
