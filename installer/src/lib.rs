@@ -12,6 +12,7 @@ pub mod mods;
 pub mod payload;
 pub mod pipeline;
 pub mod saves;
+pub mod sdk;
 pub mod setup;
 pub mod toml;
 pub mod toolchain;

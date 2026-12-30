@@ -12,7 +12,7 @@
  *       rec             the job recorder runs (ps3_jobrec.h); not a speed setting
  *       pm:<pct>        the SPURS job dispatcher does (the WWS policy module outside its jobs; not part of all:)
  *       opt:<mask>      rsx_d3d12_backend.c rf_opt(): 1 = RF_SPLIT, 2 = REC_MAP, 4 = no PERF clock reads; 32768 = old draw-command code, 65536 = WALK_LIVE checks here; all defaults = 32699
- *       sw:<mask>       relay 14 parts off: 1 = job dispatcher, 2 = its chaining, 4 = sound thread sleep, 8 = ocean, 16 = draw sort copy, 32 = record search, 64 = short spins
+ *       sw:<mask>       relay 14 parts off: 1 = job dispatcher, 2 = its chaining, 4 = sound thread sleep, 8 = ocean, 16 = draw sort copy, 32 = record search, 64 = short spins, 128 = lane sign-off, 1024 = scenery behind the last picture is drawn (ps3_hide.h), 2048 = the same with nothing collected for it either
  *       mc:<mask>       cores of their own (needs PS3_MAINCORE_MIN_CPUS=0): 1 = main guest thread, 2 = FIFO walker, 4 = render thread, 8 = sound
  *       burn:<n>        n extra threads do arithmetic all the time;  pause:<n>: n extra threads wait in a PAUSE loop
  *       off=<text>      natives whose name contains <text> run the original code (as SPU_NATIVE_OFF)
@@ -36,6 +36,7 @@ extern volatile int g_lab_main, g_lab_rf, g_lab_walk;   /* pct */
 extern volatile int g_lab_wid[PS3_LAB_WIDS];            /* pct */
 extern volatile int g_lab_job, g_lab_job_pct, g_lab_pm;
 extern volatile int g_lab_mc;                    /* mc:<mask> + 1, 0 = not given */
+extern volatile int g_lab_hot;                   /* hot:<mask> + 1, 0 = not given: replaces SPURS_HOT_WIDS (cellSpurs.c) */
 extern volatile int g_lab_sw;                    /* sw:<mask> */
 extern volatile int g_lab_opt;                   /* -1 = as the environment says */
 extern volatile int g_lab_quiet;                 /* a setting with something changed is in force: no per-job trace spans */

@@ -107,7 +107,7 @@ extern "C" const char* g_last_hle_name = "";
  * returned), so the CTR the watchdog prints is not the answer either. This is:
  * set on entry, cleared on every exit path by the guard below. */
 #define PS3_HLE_INFLIGHT_MAX 64
-extern "C" const char* g_hle_inflight[PS3_HLE_INFLIGHT_MAX] = { nullptr };
+extern "C" __declspec(align(64)) const char* g_hle_inflight[PS3_HLE_INFLIGHT_MAX * 8] = { nullptr };   /* every 8th: a cache line for each thread, they all write here at every call (2026-12-29) */
 
 /* Real-PRX bridge: a loaded system PRX (libsre = cellSpurs/cellSync) may export
  * this NID. If so, dispatch into the REAL recompiled Sony code (its OPD -> our
@@ -304,6 +304,20 @@ static inline int hle_msf_needed(void)
     return !off || (g_abx & 0x100);
 }
 #define HLE_MSF(...) do { if (hle_msf_needed()) ps3_msf(__VA_ARGS__); } while (0)
+/* 2026-12-29: once every diagnostic of the general dispatch is known to be off (s_hle_quick, see hle_quick_decide), a function from the table is remembered here and
+ * called directly the next time: pump, the caller's TOC and its slot, the in-flight name and the result as ps3_hle_call_impl leaves them. An entry is filled once and never changed;
+ * a PRX that is loaded later may export the same function, so an entry only counts while the number of exports is the same. */
+extern "C" uint32_t prx_export_registry_count(void);
+struct HleQuick { volatile long busy; volatile uint32_t nid; hle_generic fn; const char* name; uint32_t prx; };
+static HleQuick s_hq[128]; static int s_hle_quick = -1;
+static inline HleQuick& hq_slot(uint32_t nid) { return s_hq[(nid * 2654435761u) >> 25]; }
+static __attribute__((noinline)) void hq_learn(uint32_t nid, hle_generic fn, const char* name)
+{
+    switch (nid) { case 0xE0998DBFu: case 0xE6F2C1E7u: case 0xD0B1D189u: case 0xDC09357Eu: case 0xCDC6AEFDu: case 0x27CB8BC2u: return; }   /* the general way does something of its own for these */
+    static const bool off = [] { const char* e = getenv("HLE_QUICK_TABLE"); return (e && *e == '0') || getenv("PS3_HLE_PTRCHECK"); }(); HleQuick& q = hq_slot(nid);
+    if (off || q.busy || _InterlockedCompareExchange(&q.busy, 1, 0) != 0) return;
+    q.fn = fn; q.name = name; q.prx = prx_export_registry_count(); __atomic_store_n(&q.nid, nid, __ATOMIC_RELEASE); fprintf(stderr, "[HLE] called directly from now on: %s\n", name ? name : "?");
+}
 extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wrapped by ps3_hle_call (HLESTAT); C linkage kept for the block-scope externs inside */
 {
     /* HLE_BT_EVERY=<n>: dump the calling thread's guest stack every nth HLE
@@ -345,7 +359,7 @@ extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wra
     struct _TocGuard { ppu_context* c; uint64_t toc, sp;
         ~_TocGuard(){ c->gpr[2] = toc; vm_write64(sp + 0x28, toc);
                       unsigned t = (unsigned)c->thread_id;
-                      if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t] = nullptr; }
+                      if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t * 8] = nullptr; }
     } _tg{ ctx, ctx->gpr[2], ctx->gpr[1] };
     /* v98b FREEZE watchdog: which import this thread is inside, since when, with which args. */
     struct _FzGuard { ppu_context* c; uint64_t sv[6]; int on; ~_FzGuard() { if (on) ps3_fz_exit(c, sv); } } _fzg{ ctx, {0}, hle_fz_needed() };   /* v221B: on */
@@ -770,10 +784,10 @@ extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wra
              * a very convincing wrong answer to chase. */
             g_last_hle_name = g_ctx[i].name;
             { unsigned t = (unsigned)ctx->thread_id;
-              if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t] = g_ctx[i].name; }
+              if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t * 8] = g_ctx[i].name; }
             g_ctx[i].fn(ctx);
             { unsigned t = (unsigned)ctx->thread_id;
-              if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t] = nullptr; }
+              if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t * 8] = nullptr; }
             return;
         }
 
@@ -849,7 +863,7 @@ extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wra
     g_last_hle_name = e->name;
     HLE_MSF("hle:%s", e->name);   /* v221B */
     { unsigned t = (unsigned)ctx->thread_id;
-      if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t] = e->name; }
+      if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t * 8] = e->name; }
     if (nid == 0xD0B1D189u /*cellGcmSetTile*/ || nid == 0xDC09357Eu /*SetDisplayBuffer*/) {
         static int _g=0; if ((_g < 8 && _g++ < 8))
             fprintf(stderr, "[hle-trace] %s lr=0x%08X cia=0x%08X r3..r8=%08X %08X %08X %08X %08X %08X\n",
@@ -861,6 +875,7 @@ extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wra
     uint64_t r = fn(ctx->gpr[3], ctx->gpr[4], ctx->gpr[5], ctx->gpr[6],
                     ctx->gpr[7], ctx->gpr[8], ctx->gpr[9], ctx->gpr[10]);
     ctx->gpr[3] = r;   /* PPC return value */
+    if (s_hle_quick > 0) hq_learn(nid, fn, e->name);
     /* PS3_HLE_PTRCHECK: the guest stores HLE return values as guest pointers, so
      * an HLE returning a value outside guest RAM (>= 0x10000000) that is not a
      * CELL_ERROR code (0x8001xxxx / 0x8002xxxx) is leaking a truncated HOST
@@ -873,10 +888,17 @@ extern "C" void ps3_hle_call_impl(uint32_t nid, ppu_context* ctx)   /* v213: wra
             nid, e->name?e->name:"?", rv); } } }
 }
 
-/* Populated by the generated registration unit (gen_hle_nids.py). Weak so a
- * build without it still links (no HLE registered -> imports log + return 0). */
+/* Populated by the generated registration unit (gen_hle_nids.py). A build without it
+ * still links (no HLE registered -> imports log + return 0). With MSVC linking this is
+ * not a weak definition: older clang-cl (15) makes lld-link report it as a duplicate. */
+#ifdef _MSC_VER
+extern "C" void ppu_hle_register_all(void);
+extern "C" __attribute__((used)) void ppu_hle_register_none(void) {}
+#pragma comment(linker, "/alternatename:ppu_hle_register_all=ppu_hle_register_none")
+#else
 extern "C" void ppu_hle_register_all(void) __attribute__((weak));
 extern "C" void ppu_hle_register_all(void) {}
+#endif
 
 extern "C" void ppu_hle_init(void)
 {
@@ -913,7 +935,6 @@ static struct { uint32_t nid; const char* name; unsigned long long n, cyc; } s_h
  * HLE_QUICK=0 = old. Decided after the first 20000 calls: by then the PRXs are loaded. */
 extern "C" int ps3_lwm_quick(ppu_context* ctx, int lock);
 extern "C" int ps3_lwm_quick_ok(void);
-static int s_hle_quick = -1;
 static void hle_quick_decide(void)
 {
     static volatile long n = 0;
@@ -944,7 +965,17 @@ extern "C" void ps3_hle_call(uint32_t nid, ppu_context* ctx)
         return;
     }
     if (__builtin_expect(g_hlestat_on < 0, 0)) { const char* e = getenv("HLESTAT"); g_hlestat_on = (e && *e == '1'); }
-    if (!g_hlestat_on || !ctx || ctx->thread_id != 1) { ps3_hle_call_impl(nid, ctx); return; }
+    if (!g_hlestat_on || !ctx || ctx->thread_id != 1) {
+        if (HleQuick& q = hq_slot(nid); __atomic_load_n(&q.nid, __ATOMIC_ACQUIRE) == nid && nid && ctx && q.prx == prx_export_registry_count()) {
+            const uint64_t toc = ctx->gpr[2], sp = ctx->gpr[1]; const unsigned t = (unsigned)ctx->thread_id;
+            if ((ctx->thread_id & ~0xFull) != 0x5AF0u) gcm_pump_if();
+            if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t * 8] = q.name;
+            ctx->gpr[3] = q.fn(ctx->gpr[3], ctx->gpr[4], ctx->gpr[5], ctx->gpr[6], ctx->gpr[7], ctx->gpr[8], ctx->gpr[9], ctx->gpr[10]);
+            ctx->gpr[2] = toc; vm_write64(sp + 0x28, toc); if (t < PS3_HLE_INFLIGHT_MAX) g_hle_inflight[t * 8] = nullptr;
+            return;
+        }
+        ps3_hle_call_impl(nid, ctx); return;
+    }
     const unsigned long long t0 = __rdtsc();
     ps3_hle_call_impl(nid, ctx);
     const unsigned long long dt = __rdtsc() - t0;

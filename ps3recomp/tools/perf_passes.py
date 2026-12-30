@@ -8,13 +8,14 @@ import glob, os, shutil, subprocess, sys
 T = os.path.dirname(os.path.abspath(__file__))
 
 
-def py(tool, *args, cwd=None, out=None):
+def py(tool, *args, cwd=None, out=None, show=False):
     p = tool if os.path.isabs(tool) else os.path.join(T, tool)
     r = subprocess.run([sys.executable, p, *args], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT if out is None else None,
                        env={**os.environ, 'PYTHONUTF8': '1', 'PYTHONDONTWRITEBYTECODE': '1'})
     if r.returncode:
         sys.stdout.write((r.stdout or b'').decode('utf-8', 'replace')[-3000:])
         raise SystemExit('%s failed' % os.path.basename(p))
+    if show: sys.stdout.write(r.stdout.decode('utf-8', 'replace')); sys.stdout.flush()
     if out: open(out, 'wb').write(r.stdout.replace(b'\r\n', b'\n'))
 
 
@@ -23,11 +24,16 @@ def main():
     spu = os.path.join(port, 'spu')
     jobs = sorted(os.path.basename(d) for d in glob.glob(os.path.join(spu, 'jobmod_*')) if os.path.isdir(d))
 
+    region = os.environ.get('PORT_REGION_MAP')     # another region's program: the map of region_map.py
+    rtool = os.path.join(port, 'tools', 'region_us.py')
     lifted = None
     if len(sys.argv) > 5:
         import base_patches
         print('0/6 official patches', flush=True)
-        lifted = base_patches.run(os.path.dirname(port), os.path.abspath(sys.argv[5]), work)
+        if region:
+            py(rtool, 'to_eu', port, region, show=True)
+            py(rtool, 'patch', os.path.dirname(port), os.path.abspath(sys.argv[5]), region, show=True)
+        lifted = base_patches.run(os.path.dirname(port), os.path.abspath(sys.argv[5]), work, main_code=not region)
 
     print('1/6 merged copies of the job programs', flush=True)
     mg = os.path.join(work, 'mg')
@@ -75,8 +81,14 @@ def main():
     py(os.path.join(port, 'tools', 'pad_hooks.py'), cwd=port)
     py(os.path.join(port, 'tools', 'shadow_hooks.py'), cwd=port)
     if len(sys.argv) > 4:
-        from udiff import apply_file
-        apply_file(os.path.abspath(sys.argv[4]), os.path.dirname(port))
+        if region: py(rtool, 'hand', os.path.dirname(port), os.path.abspath(sys.argv[4]), show=True)
+        else:
+            from udiff import apply_file
+            apply_file(os.path.abspath(sys.argv[4]), os.path.dirname(port))
+    py(os.path.join(port, 'tools', 'pool_hooks.py'), cwd=port)      # after the hand edits: these two add lines
+    py(os.path.join(port, 'tools', 'call_hooks.py'), cwd=port)
+    py(os.path.join(port, 'tools', 'blocks_c453.py'), cwd=port)   # room for more than 16 traffic blocks
+    if region: py(rtool, 'back', port, region, show=True)
     if lifted: shutil.rmtree(lifted, ignore_errors=True)
 
 

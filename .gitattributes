@@ -7,7 +7,9 @@ installer/patches/** -text
 installer/base-patches/** -text
 installer/hand.patch -text
 installer/generated.lock -text
+installer/generated-us.lock -text
 *.profdata binary
 *.png binary
+*.ttf binary
 *.ico binary
 *.dll binary

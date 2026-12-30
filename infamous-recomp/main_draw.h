@@ -1,10 +1,11 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only. 003E0400, one drawn piece handed to the SPUs, written by hand, same results bit for bit:
  * the places in the command buffer the SPU job fills in later (each a header and a "wait here" jump per 128 bytes), the texture offsets, and the job itself:
  * parameters, command list (made from the material's template) and the list of what it reads, laid out one after the other in the per-frame heap.
  * r3 the piece A, r4 a skin or 0 (with one: the original), r5 the draw B, r6 the frame's settings C, r7 further command buffers. Calls that do not fit the usual case go to the original before anything is written. */
 void func_003E0400(ppu_context*); void func_003AA4C0(ppu_context*); void func_0041F4D0(ppu_context*); void func_0041F640(ppu_context*);
 void func_0041B840(ppu_context*); void func_0041B700(ppu_context*); void func_0041BEF0(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline uint32_t dr16(uint32_t a) { uint16_t v; memcpy(&v, vm_base + a, 2); return _byteswap_ushort(v); }
 inline uint32_t dr8(uint32_t a) { return vm_base[a]; }
 /* the job's command list and what is brought in before it runs: pieces land one after the other from 0x100, each at the same place within 128 bytes as in memory */
@@ -55,7 +56,7 @@ inline void dr_hole(ppu_context* c, uint32_t b, uint32_t at, uint32_t skip, uint
 }
 inline bool dr_more(ppu_context* c, uint32_t heap, uint32_t n)   /* the per-frame heap: a new piece of at least n */
 {
-    JFrame f(c, 0x70); const uint32_t d = rd32(rd32(heap + 8)); c->gpr[3] = heap; c->gpr[4] = heap + 4; c->gpr[5] = n; c->ctr = rd32(d); c->gpr[2] = rd32(d + 4); ps3_indirect_call(c); drain(c); c->gpr[2] = 0x0078BFC0ULL; return (c->gpr[3] & 0xFF) != 0;
+    JFrame f(c, 0x70); const uint32_t d = rd32(rd32(heap + 8)); c->gpr[3] = heap; c->gpr[4] = heap + 4; c->gpr[5] = n; c->ctr = rd32(d); c->gpr[2] = rd32(d + 4); ps3_indirect_call(c); drain(c); c->gpr[2] = PGM(0x0078BFC0ULL); return (c->gpr[3] & 0xFF) != 0;
 }
 }
 static void n_3E0400(ppu_context* ctx)

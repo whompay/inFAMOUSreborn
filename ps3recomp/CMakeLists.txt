@@ -112,6 +112,7 @@ list(FILTER RUNTIME_SOURCES EXCLUDE REGEX "/tests/|/runtime/ppu/|/runtime/host/|
 # local: source line numbers of the renderer in the PDB (profilers); the machine code stays the same
 if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_d3d12_backend.c" APPEND PROPERTY COMPILE_OPTIONS "-gline-tables-only")
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/cellGcmSys.c" "${CMAKE_CURRENT_SOURCE_DIR}/libs/video/rsx_commands.c" APPEND PROPERTY COMPILE_OPTIONS "-gline-tables-only")
 endif()
 add_library(ps3recomp_runtime STATIC
     ${HLE_SOURCES}
@@ -136,6 +137,10 @@ endif()
 if(_ps3recomp_ffx)
     target_include_directories(ps3recomp_runtime PRIVATE "${PS3RECOMP_FSR_SDK}/Kits/FidelityFX")
     target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_FFX=1)
+    option(PS3RECOMP_FSR_FG "AMD FSR frame generation (not ready: the picture does not look right yet)" OFF)
+    if(PS3RECOMP_FSR_FG)
+        target_compile_definitions(ps3recomp_runtime PRIVATE PS3RECOMP_FFX_FG=1)
+    endif()
     message(STATUS "  FSR:          ON (${PS3RECOMP_FSR_SDK})")
 else()
     message(STATUS "  FSR:          off (no AMD FSR SDK in ${PS3RECOMP_FSR_SDK})")

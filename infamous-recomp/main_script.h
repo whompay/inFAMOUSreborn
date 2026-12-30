@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only: the simple instructions of the game's script machine, written by hand.
  *
  * func_000DF220(thread) is the original instruction loop. At the top of each round it calls func_000DF220_run, which does as many
@@ -10,7 +11,7 @@
 int g_script_off = 0; uint32_t g_script_cnt[256], g_script_trace = 0, g_script_nat = 0;   /* off / counters: script_fuzz.h */
 extern "C" int g_spawn_on; static int nat_on();   /* main_native.cpp */
 void func_00296250(ppu_context*); void func_00296710(ppu_context*); void func_00292868(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 struct ScW { uint32_t ea; uint8_t was, now; };
 struct ScChk { std::vector<ScW> w; uint32_t th = 0, pc = 0, sp = 0; int left = 0; };
 uint32_t s_sc_th; ScChk s_sc; unsigned s_sc_old = 0;   /* 1: the check as it was in the run of 2026-12-22, for the offline test */
@@ -34,7 +35,7 @@ template <bool CHK> struct Script {
     void call(void (*f)(ppu_context*), uint32_t r3, uint32_t r4, uint32_t r5 = 0)
     {
         if (CHK) { stop = true; return; }
-        flush(); ctx->gpr[3] = r3; ctx->gpr[4] = r4; ctx->gpr[5] = r5; ctx->lr = 0x000DF298; f(ctx); drain(ctx); sp = rd32(T + 0x28); called = true;
+        flush(); ctx->gpr[3] = r3; ctx->gpr[4] = r4; ctx->gpr[5] = r5; ctx->lr = PGM(0x000DF298); f(ctx); drain(ctx); sp = rd32(T + 0x28); called = true;
     }
     uint32_t pool() const { return rd32(rd32((uint32_t)ctx->gpr[2] - 0x7A24) - 0x8000); }   /* +20 free entries, +3C how many are used */
     void take(uint32_t p, uint32_t type)   /* func_00296250: one more user of the object that p points to */

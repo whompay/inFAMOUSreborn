@@ -7,6 +7,7 @@
  * original goes on with slot 0 and wrecks the list (seen once, 2026-12-22, street run: null writes, then the main loop stuck).
  * Only then this code steps in: it gives back a protected slot no layer shows any more, else the oldest one. */
 void func_00025C88(ppu_context*); void func_00025F30(ppu_context*); void func_000259A0(ppu_context*); void func_000257F0(ppu_context*); void func_00023F38(ppu_context*);
+#include "ps3emu/region_addr.h"
 #include <chrono>
 static unsigned long long an_ms() { return (unsigned long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 struct AnimEv { uint32_t kind, list, state, layer, slot, busy, prot; uint64_t t; };
@@ -47,8 +48,8 @@ void func_00025C88_nat(ppu_context* ctx)
         if (n && p == n) {
             const uint32_t e = ol ? ol : o, l = rd32(e); if (g_anim_saved++ < 4) an_dump(ol ? "all slots protected, one no layer shows is given back" : "all slots protected, the oldest is given back", M);
             if (l && rd32(l + 0x8C) == e) { const uint32_t z = 0; memcpy(vm_base + l + 0x8C, &z, 4); }
-            const uint64_t r3 = ctx->gpr[3], r4 = ctx->gpr[4], lr = ctx->lr; ctx->gpr[4] = e; ctx->lr = 0x00025EC4; func_000257F0(ctx); drain(ctx);
-            const uint32_t q = rd32(rd32(rd32((uint32_t)ctx->gpr[2] - 0x7F98) - 0x7FF4)); if (q) { ctx->gpr[3] = q; ctx->gpr[4] = e; ctx->lr = 0x00025EE0; func_00023F38(ctx); drain(ctx); }
+            const uint64_t r3 = ctx->gpr[3], r4 = ctx->gpr[4], lr = ctx->lr; ctx->gpr[4] = e; ctx->lr = PGM(0x00025EC4); func_000257F0(ctx); drain(ctx);
+            const uint32_t q = rd32(rd32(rd32((uint32_t)ctx->gpr[2] - 0x7F98) - 0x7FF4)); if (q) { ctx->gpr[3] = q; ctx->gpr[4] = e; ctx->lr = PGM(0x00025EE0); func_00023F38(ctx); drain(ctx); }
             ctx->gpr[3] = r3; ctx->gpr[4] = r4; ctx->lr = lr;
         }
     }

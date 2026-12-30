@@ -1,7 +1,7 @@
 //! The setup program's engine: requirement checks and installs, game checks, and the install
 //! worker. No GUI code here; `src/bin/infamous-launch.rs` draws the pages.
 
-use crate::{game, iso, lock, manifest::Manifest, payload, pipeline, toolchain, util};
+use crate::{game, iso, lock, manifest::Manifest, payload, pipeline, sdk::Kit, toolchain, util};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -210,7 +210,7 @@ const VS_COMPONENTS: &[&str] = &[
     "Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset",
 ];
 
-/// Any Visual Studio 2022 installation (with or without the C++ parts).
+/// Any Visual Studio installation (with or without the C++ parts).
 fn any_vs() -> Option<PathBuf> {
     let pf =
         std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
@@ -228,6 +228,23 @@ fn any_vs() -> Option<PathBuf> {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map(PathBuf::from)
+}
+
+/// Arguments for PowerShell's `Start-Process -ArgumentList`. It joins them with spaces and quotes
+/// nothing itself, so an argument with a space needs its own double quotes: without them the Visual
+/// Studio installer got `--installPath C:\Program` and stopped with exit code 1.
+fn ps_argument_list(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            let a = a.replace('\'', "''");
+            if a.contains(' ') {
+                format!("'\"{a}\"'")
+            } else {
+                format!("'{a}'")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> {
@@ -252,15 +269,10 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
         ];
         args.extend(adds);
         args.extend(["--includeRecommended", "--passive", "--norestart"].map(String::from));
-        let list = args
-            .iter()
-            .map(|a| format!("'{}'", a.replace('\'', "''")))
-            .collect::<Vec<_>>()
-            .join(",");
         let ps = format!(
             "$p = Start-Process -FilePath '{}' -ArgumentList {} -Verb RunAs -Wait -PassThru; exit $p.ExitCode",
             util::path_str(&setup).replace('\'', "''"),
-            list
+            ps_argument_list(&args)
         );
         run_logged(
             Command::new("powershell").args([
@@ -292,12 +304,14 @@ pub fn install_build_tools(log: &(dyn Fn(String) + Sync)) -> Result<(), String> 
             log,
         )
     } else {
-        Err("winget is not available. Install \"Build Tools for Visual Studio 2022\" from visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang tools for Windows\".".into())
+        Err("winget is not available. Install \"Build Tools for Visual Studio\" (2022 or 2026) from visualstudio.microsoft.com with \"Desktop development with C++\" and \"C++ Clang tools for Windows\".".into())
     };
     refresh_path();
     match (r, check_build_tools()) {
         (_, Check::Ok(_)) => Ok(()),
-        (Err(e), _) => Err(format!("the Visual Studio installer did not finish ({e})")),
+        (Err(e), _) => Err(format!(
+            "the Visual Studio installer did not finish ({e}). You can also add the parts yourself: open \"Visual Studio Installer\" from the Start menu, choose Modify, tick \"Desktop development with C++\" and, on the right, \"C++ Clang tools for Windows\", then run this step again."
+        )),
         (Ok(()), Check::Missing(m)) => Err(m),
         (Ok(()), c) => Err(format!("{c:?}")),
     }
@@ -579,11 +593,13 @@ pub fn find_source(exe: &Path) -> Result<SourceInfo, String> {
         .ok_or("This copy of the program has no port files inside it, and it is not in an install folder.\nDownload it again from the project page.")?;
     let manifest =
         Manifest::load(&root.join("installer").join("infamous.toml")).map_err(|e| e.to_string())?;
-    if lock::Lock::load(&root.join("installer").join("generated.lock"))
-        .map_err(|e| e.to_string())?
-        .is_none()
-    {
-        return Err("This checkout has no patch set yet (installer/generated.lock). Run `infamous-installer make-patches` first.".into());
+    for ed in &manifest.editions {
+        if lock::Lock::load(&root.join("installer").join(&ed.lock))
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err(format!("This checkout has no patch set yet (installer/{}). Run `infamous-installer make-patches` first.", ed.lock));
+        }
     }
     let ext = if cfg!(windows) { ".exe" } else { "" };
     // Next to this program (cargo's output, installer/bin), or where an install has it.
@@ -593,7 +609,7 @@ pub fn find_source(exe: &Path) -> Result<SourceInfo, String> {
         .find(|p| p.is_file())
         .ok_or_else(|| format!("infamous-installer{ext} is missing. Build everything with `cargo build --release` in the installer folder."))?;
     let launcher = exe.to_path_buf();
-    let skip: Vec<String> = manifest.link_name.iter().cloned().collect();
+    let skip = manifest.link_names();
     let files = pipeline::export_files(&manifest, &root, &skip).map_err(|e| e.to_string())?;
     let bytes = files
         .iter()
@@ -652,6 +668,43 @@ fn place_files(
     }
 }
 
+/// Put back only files of an install that are gone. What is there stays: this program can be a download that is
+/// older than an install that was updated since, and its files would take the port back to that version.
+fn place_missing(src: &Source, dest: &Path, wanted: &[String]) -> Result<Vec<String>, String> {
+    let gone = |f: &String| wanted.contains(f) && !util::join_slash(dest, f).exists();
+    let mut put = Vec::new();
+    match src {
+        Source::Embedded(exe) => {
+            let pl = payload::Payload::open(exe)
+                .map_err(|e| e.to_string())?
+                .ok_or("this setup program carries no port files")?;
+            for f in pl.names().map_err(|e| e.to_string())? {
+                if !gone(&f)
+                    || f.split('/')
+                        .any(|s| s.is_empty() || s == ".." || s == "." || s.contains([':', '\\']))
+                {
+                    continue;
+                }
+                if let Some(d) = pl.read(&f).map_err(|e| e.to_string())? {
+                    util::write_file(&util::join_slash(dest, &f), &d).map_err(|e| e.to_string())?;
+                    put.push(f);
+                }
+            }
+        }
+        Source::Checkout { root, files, extra } => {
+            let all = files.iter().map(|f| (f.clone(), util::join_slash(root, f)));
+            for (f, from) in all.chain(extra.iter().cloned()) {
+                if gone(&f) && from.is_file() {
+                    util::copy_file(&from, &util::join_slash(dest, &f))
+                        .map_err(|e| e.to_string())?;
+                    put.push(f);
+                }
+            }
+        }
+    }
+    Ok(put)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Installing
 // ---------------------------------------------------------------------------------------------
@@ -666,6 +719,10 @@ pub struct InstallOpts {
     pub start_menu: bool,
     pub game_title: String,
     pub link_name: String,
+    /// The launcher's Repair, or a kit being added: this is about an install that is there, not a new version.
+    pub keep: bool,
+    /// NVIDIA's or AMD's files to get first; the player has accepted their license.
+    pub kit: Option<&'static Kit>,
 }
 
 #[derive(Default)]
@@ -936,11 +993,25 @@ fn install(
         .map_err(|e| format!("can't create {}: {e}", o.location.display()))?;
     remove_internal_documents(&o.location, &log);
     set(0.0, "Copying the PC port's files", "");
-    let placed = place_files(&o.source, &o.location, &mut |d, t| {
-        set(0.03 * d as f32 / t.max(1) as f32, "", "")
-    })?;
-    let n = placed.len();
-    log(format!("Copied {n} files to {}", o.location.display()));
+    let (wanted, github) = crate::update::installed_files(&o.location);
+    let placed = if o.keep && is_installed(&o.location) && (o.kit.is_some() || github) {
+        let p = place_missing(&o.source, &o.location, &wanted)?;
+        log(format!(
+            "The port's files are in place, {} put back.",
+            p.len()
+        ));
+        p
+    } else {
+        let p = place_files(&o.source, &o.location, &mut |d, t| {
+            set(0.03 * d as f32 / t.max(1) as f32, "", "")
+        })?;
+        log(format!(
+            "Copied {} files to {}",
+            p.len(),
+            o.location.display()
+        ));
+        p
+    };
     // Remember what the setup put here, so `update` can remove files the repository drops
     // (without this, an older setup's leftovers stayed forever and broke the first update's build).
     if let Err(e) = crate::update::record_installed(&o.location, &placed) {
@@ -1007,6 +1078,27 @@ fn install(
     };
     if stopped() {
         return Err("cancelled".into());
+    }
+
+    if let Some(k) = o.kit {
+        set(0.03, &format!("Downloading {}", k.name), "");
+        log(format!("{} {} from {}", k.name, k.version, k.page()));
+        k.download(
+            &o.location,
+            &|d, t, file| {
+                set(
+                    0.03 + 0.22 * d as f32 / t.max(1) as f32,
+                    "",
+                    &format!(
+                        "{} of {}  ·  {file}",
+                        util::human_bytes(d),
+                        util::human_bytes(t)
+                    ),
+                )
+            },
+            &stopped,
+        )?;
+        log(format!("{} files are complete.", k.name));
     }
 
     // 3. Regenerate, patch and build (the command-line installer).
@@ -1266,9 +1358,14 @@ fn make_shortcut(lnk: &Path, target: &Path, cwd: &Path) -> Result<(), String> {
     }
 }
 
+/// The full path as Explorer needs it: with a `/` in it, Explorer opens the Documents folder instead.
+fn shown_path(p: &Path) -> PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
 pub fn open_folder(p: &Path) {
     #[cfg(windows)]
-    let _ = Command::new("explorer").arg(p).spawn();
+    let _ = Command::new("explorer").arg(shown_path(p)).spawn();
     #[cfg(not(windows))]
     let _ = Command::new("xdg-open").arg(p).spawn();
 }
@@ -1283,6 +1380,16 @@ pub fn open_url(u: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn folder_paths_for_explorer_have_no_slashes() {
+        let saves = crate::saves::Folders::new(Path::new(r"C:\Games\in Famous"), None).saves;
+        let want = r"C:\Games\in Famous\gamedata\dev_hdd0\home\00000001\savedata";
+        assert_eq!(shown_path(&saves).to_str(), Some(want));
+        let got = shown_path(Path::new("C:/Games/x/infamous-recomp"));
+        assert_eq!(got.to_str(), Some(r"C:\Games\x\infamous-recomp"));
+    }
 
     #[test]
     fn folders_that_must_not_be_overwritten() {
@@ -1308,6 +1415,15 @@ mod tests {
     }
 
     #[test]
+    fn installer_arguments_keep_their_spaces() {
+        let args = ["modify", "--installPath", r"C:\Program Files (x86)\It's VS"].map(String::from);
+        assert_eq!(
+            ps_argument_list(&args),
+            r#"'modify','--installPath','"C:\Program Files (x86)\It''s VS"'"#
+        );
+    }
+
+    #[test]
     fn phases() {
         assert_eq!(phase_for("Python").unwrap().0, 0.25);
         let (f, s) = phase_for("[2/19] Lift the PPU code to C++ (the long one)").unwrap();
@@ -1317,6 +1433,82 @@ mod tests {
             phase_for("Compiling -- the lifted code is huge; expect a long first build").is_some()
         );
         assert!(phase_for("something else").is_none());
+    }
+
+    #[test]
+    fn an_older_download_does_not_replace_updated_files() {
+        let d = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("place-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let home = d.join("home");
+        std::fs::create_dir_all(home.join("a")).unwrap();
+        for f in ["old-x", "old-y", "old-z", "stub.exe"] {
+            std::fs::write(d.join(f), f).unwrap();
+        }
+        let files = [("a/x.c", "old-x"), ("a/y.c", "old-y"), ("a/z.c", "old-z")]
+            .map(|(p, f)| (p.to_string(), d.join(f)));
+        payload::write(&d.join("stub.exe"), &files, &d.join("setup.exe")).unwrap();
+        std::fs::write(home.join("a/x.c"), "new-x").unwrap();
+        // z was dropped by the update: it must not come back.
+        let wanted = ["a/x.c".to_string(), "a/y.c".to_string()];
+        for src in [
+            Source::Embedded(d.join("setup.exe")),
+            Source::Checkout {
+                root: d.clone(),
+                files: Vec::new(),
+                extra: files.to_vec(),
+            },
+        ] {
+            let _ = std::fs::remove_file(home.join("a/y.c"));
+            assert_eq!(place_missing(&src, &home, &wanted).unwrap(), ["a/y.c"]);
+            assert_eq!(
+                std::fs::read_to_string(home.join("a/x.c")).unwrap(),
+                "new-x"
+            );
+            assert_eq!(
+                std::fs::read_to_string(home.join("a/y.c")).unwrap(),
+                "old-y"
+            );
+            assert!(!home.join("a/z.c").exists());
+        }
+        // The whole way of the launcher: a repair with an older download, and an install into the same folder.
+        let ext = if cfg!(windows) { ".exe" } else { "" };
+        std::fs::create_dir_all(home.join("installer")).unwrap();
+        std::fs::create_dir_all(home.join(".installer")).unwrap();
+        std::fs::write(
+            home.join(format!("installer/infamous-installer{ext}")),
+            "no program",
+        )
+        .unwrap();
+        std::fs::write(home.join(".installer/state"), "").unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let state = format!("commit {commit}\nfile a/x.c\nfile a/y.c\n");
+        std::fs::write(home.join(".installer/update.state"), state).unwrap();
+        for (keep, want) in [(true, "new-x"), (false, "old-x")] {
+            let o = InstallOpts {
+                source: Source::Embedded(d.join("setup.exe")),
+                location: home.clone(),
+                game: GameSource::Folder(d.clone()),
+                rpcs3: None,
+                desktop_shortcut: false,
+                start_menu: false,
+                game_title: "Game".into(),
+                link_name: String::new(),
+                keep,
+                kit: None,
+            };
+            let r = install(
+                &o,
+                &Default::default(),
+                &AtomicBool::new(false),
+                &Default::default(),
+                &|| (),
+            );
+            assert!(r.is_err()); // the installer inside is no program
+            assert_eq!(std::fs::read_to_string(home.join("a/x.c")).unwrap(), want);
+        }
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

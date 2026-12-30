@@ -1,10 +1,11 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only. The smaller physics pieces, written by hand, same results bit for bit:
  * 000CF3C0 + 00372EF0 (contact solver, with 0036EB90 and 0036E918, its matrix solve), 00487530 (inverse of a placement matrix),
  * 0035C4D0 (new contact), 0035E5D8 (edges of a mesh against the inside of the other one), 0035DBC0 (contacts from where they cut). */
 void func_000CF3C0(ppu_context*); void func_00372EF0(ppu_context*); void func_000CEF88(ppu_context*); void func_00387640(ppu_context*); void func_00487BF8(ppu_context*);
 void func_00487530(ppu_context*); void func_0035C4D0(ppu_context*); void func_0037DC80(ppu_context*); void func_0035E5D8(ppu_context*); void func_0035DBC0(ppu_context*);
 static void n_369118(ppu_context*); static void n_0CEF88(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 /* ---- the solver. World L: +4 nodes, +8 the nodes (0x2C each), lists {first, last} at +C active, +14 held at the low end, +1C at the high end, +24 waiting, +2C given up;
  * +34 how many active, +38 room left, +3C rows built, +40 most rows, +54 contacts (0x60 each).
  * Node: +0 flag, +4 key, +8 low, +C high, +10 force, +14 speed, +18 change, +1C its row, +24 next, +28 previous. */
@@ -46,7 +47,7 @@ void lu_solve(Lu& u)   /* 0036E918: x in and out */
 inline void sol_move(ppu_context* ctx, uint32_t from, uint32_t to, uint32_t nd)   /* a node from one list to the end of another */
 {
     if (__builtin_expect(rd32(rd32(rd32((uint32_t)ctx->gpr[2] - 0x7E70) - 0x8000)) != 0, 0)) {   /* someone is going through a list */
-        ctx->gpr[3] = from; ctx->gpr[4] = nd; const uint64_t lr = ctx->lr; pcall(ctx, func_00487BF8, 0x000CF514); ctx->lr = lr; }
+        ctx->gpr[3] = from; ctx->gpr[4] = nd; const uint64_t lr = ctx->lr; pcall(ctx, func_00487BF8, PGM(0x000CF514)); ctx->lr = lr; }
     const uint32_t nx = rd32(nd + 0x24), pv = rd32(nd + 0x28);
     if (pv) vm_write32(pv + 0x24, nx); else vm_write32(from, nx);
     if (nx) vm_write32(nx + 0x28, pv); else vm_write32(from + 4, pv);
@@ -74,7 +75,7 @@ int sol_step(ppu_context* ctx, const uint32_t L, const uint32_t node)   /* 00372
                 int32_t key = (int32_t)rd32(a + 4); if (a == node) key += left >= 0 ? -1 : 1;
                 if (key > best) { best = key; sel = a; k = 1; }
                 else if (key == best) {
-                    ctx->gpr[3] = 0; ctx->gpr[4] = (uint64_t)(int64_t)(int32_t)k; const uint64_t lr = ctx->lr; pcall(ctx, func_00387640, 0x00373174); ctx->lr = lr;
+                    ctx->gpr[3] = 0; ctx->gpr[4] = (uint64_t)(int64_t)(int32_t)k; const uint64_t lr = ctx->lr; pcall(ctx, func_00387640, PGM(0x00373174)); ctx->lr = lr;
                     if ((int64_t)ctx->gpr[3] == 0) sel = a; k++; }
             }
             const uint32_t row = rd32(sel + 0x1C); const float f = rdf(sel + 0x10);
@@ -132,13 +133,13 @@ static void n_0CF3C0(ppu_context* ctx)
     const uint32_t L = (uint32_t)ctx->gpr[3], want = (uint32_t)ctx->gpr[4]; if (!sol_plain(L)) { func_000CF3C0(ctx); return; }
     const uint64_t sp = ctx->gpr[1], lr = ctx->lr; vm_write64((uint32_t)(sp - 0xF0), sp); ctx->gpr[1] = sp - 0xF0;
     while (const uint32_t a = sol_pick(ctx, L, want)) {
-        if (!rd32(a + 0x1C)) { ctx->gpr[3] = L; ctx->gpr[4] = a; ctx->gpr[5] = rd32(L + 0x54) + (a - rd32(L + 8)) / 0x2C * 0x60; pcall(ctx, n_0CEF88, 0x000CF61C); }
+        if (!rd32(a + 0x1C)) { ctx->gpr[3] = L; ctx->gpr[4] = a; ctx->gpr[5] = rd32(L + 0x54) + (a - rd32(L + 8)) / 0x2C * 0x60; pcall(ctx, n_0CEF88, PGM(0x000CF61C)); }
         if (sol_step(ctx, L, a) == 2) sol_move(ctx, L + 0x24, L + 0x2C, a);
     }
     ctx->gpr[1] = sp; ctx->lr = lr;
 }
 
-namespace {
+PORT_LOCAL_NS {
 inline __m128 yz(__m128 v) { return _mm_shuffle_ps(v, v, _MM_SHUFFLE(1, 0, 2, 1)); }
 template <int I> inline __m128 sp4(__m128 v) { return _mm_shuffle_ps(v, v, I * 0x55); }
 inline __m128 ma(__m128 a, __m128 c, __m128 b) { return _mm_add_ps(_mm_mul_ps(a, c), b); }
@@ -185,7 +186,7 @@ static void n_487530(ppu_context* ctx)
  * two points (+0, +10) and the planes there (+20, +30). */
 static void n_369698(ppu_context* ctx)
 {
-    const uint32_t sp = (uint32_t)ctx->gpr[1], G = rd32((uint32_t)ctx->gpr[2] - 0x7AA0), at = rd32(sp + 0x7C), place = (uint32_t)ctx->gpr[4]; const __m128 one = _mm_set1_ps(rdf(rd32(G - 0x7F7C) & ~15u));
+    const uint32_t sp = (uint32_t)ctx->gpr[1], G = rd32((uint32_t)ctx->gpr[2] - 0x7AA0), at = rd32(sp + 0x7C), place = (uint32_t)ctx->gpr[4]; { const uint32_t T = (uint32_t)ctx->gpr[3]; TR_PRE(rd32(T)); TR_PRE(rd32(T + 8)); } const __m128 one = _mm_set1_ps(rdf(rd32(G - 0x7F7C) & ~15u));
     const __m128i sw = _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12); const Mat in = mat_get((uint32_t)ctx->gpr[5]);
     for (int k = 2; k < 4; k++) {
         const __m128 v = _mm_castsi128_ps(_mm_shuffle_epi8(_mm_loadu_si128((const __m128i*)&ctx->vr[k]), sw));
@@ -200,7 +201,7 @@ static void n_369698(ppu_context* ctx)
     }
 }
 
-namespace {
+PORT_LOCAL_NS {
 /* ---- 000CEF88: a contact's row, "a push here changes the speed at every contact by this much".
  * Contact row (0x60): two sides of 0x20 (+0 speed change, +10 spin change of that body), +40 direction, +50 the contact, +54 speed change per contact. */
 inline __m128 no_w(__m128 v) { return _mm_blend_ps(v, _mm_setzero_ps(), 8); }
@@ -257,7 +258,7 @@ void sol_row(ppu_context* ctx, uint32_t L, uint32_t node, uint32_t row, const ui
     const uint32_t S = (uint32_t)ctx->gpr[1], G = rd32((uint32_t)ctx->gpr[2] - 0x7E70), heap = rd32(G - 0x7FDC), nc = rd32(L + 0x44), n = rd32(L + 4); uint32_t out, res;
     auto ask = [&](uint32_t opd, uint32_t bytes) {   /* 16-byte aligned scratch */
         vm_write32(S + 0x8C, bytes); vm_write32(S + 0x90, 0x10); ctx->gpr[3] = heap; ctx->gpr[4] = S + 0x8C; vm_write64(S + 0x28, ctx->gpr[2]); ctx->ctr = rd32(opd); ctx->gpr[2] = rd32(opd + 4);
-        ps3_indirect_call(ctx); drain(ctx); ctx->gpr[2] = 0x0078BFC0ULL; return (uint32_t)ctx->gpr[3]; };
+        ps3_indirect_call(ctx); drain(ctx); ctx->gpr[2] = PGM(0x0078BFC0ULL); return (uint32_t)ctx->gpr[3]; };
     if (got) out = got[0]; else { const uint32_t f = rd32(G - 0x7FD8); out = ask(f & 1 ? rd32(rd32(heap) + f - 1) : f, nc << 4); }
     vm_write32(row + 0x54, out);
     const __m128 z = _mm_setzero_ps(), v0 = ldg(row), w0 = ldg(row + 0x10), v1 = ldg(row + 0x20), w1 = ldg(row + 0x30); const uint32_t list = rd32(L + 0x48);
@@ -275,7 +276,7 @@ static void n_0CEF88(ppu_context* ctx)
     sol_row(ctx, (uint32_t)ctx->gpr[3], (uint32_t)ctx->gpr[4], (uint32_t)ctx->gpr[5], nullptr); ctx->gpr[1] = sp; ctx->lr = lr;
 }
 
-namespace {
+PORT_LOCAL_NS {
 /* ---- contacts. 0035C0F8 fills one (0xE0 bytes): two sides of 0x50 (+0 part, +4 its body's number, +8 owner, +C object, +10 the point, +20 in the part's own space, +30 speed there, +40 what was hit) */
 struct NewContact { uint32_t kind, a, b, type, fa[2], fb[2]; float dist; __m128 at, plane; };
 inline uint32_t surf(uint32_t part, uint32_t idx)   /* 00200EA8 */
@@ -298,7 +299,7 @@ void con_grip(uint32_t G, uint32_t c)   /* 0035AD18: friction and bounce from th
     }
 }
 inline void vcall_at(ppu_context* c, uint32_t obj, uint32_t slot)
-{ const uint32_t d = pslot(obj, slot); vm_write64((uint32_t)c->gpr[1] + 0x28, c->gpr[2]); c->ctr = rd32(d); c->gpr[2] = rd32(d + 4); ps3_indirect_call(c); drain(c); c->gpr[2] = 0x0078BFC0ULL; }
+{ const uint32_t d = pslot(obj, slot); vm_write64((uint32_t)c->gpr[1] + 0x28, c->gpr[2]); c->ctr = rd32(d); c->gpr[2] = rd32(d + 4); ps3_indirect_call(c); drain(c); c->gpr[2] = PGM(0x0078BFC0ULL); }
 void con_fill(ppu_context* ctx, uint32_t c, const NewContact& q, bool calls)   /* 0035C0F8. ctx->gpr[1]: a frame of ours with 0xC0 free bytes above it */
 {
     const uint32_t G = rd32((uint32_t)ctx->gpr[2] - 0x7AEC), F = (uint32_t)ctx->gpr[1]; const __m128 z = _mm_setzero_ps(), one = ldg(rd32(G - 0x7F9C));
@@ -324,7 +325,7 @@ void con_fill(ppu_context* ctx, uint32_t c, const NewContact& q, bool calls)   /
 }
 void con_add(ppu_context* ctx, uint32_t W, uint32_t list, const NewContact& q)   /* 0035C4D0 */
 {
-    uint32_t c = rd32(W + 0x20); if (!c && rd32(W + 0xC)) { ctx->gpr[3] = W; pcall(ctx, func_0037DC80, 0x0035C5F8); c = rd32(W + 0x20); }
+    uint32_t c = rd32(W + 0x20); if (!c && rd32(W + 0xC)) { ctx->gpr[3] = W; pcall(ctx, func_0037DC80, PGM(0x0035C5F8)); c = rd32(W + 0x20); }
     if (c) { vm_write32(W + 0x3C, rd32(W + 0x3C) + 1); vm_write32(W + 0x20, rd32(c)); }
     con_fill(ctx, c, q, true); vm_write32(c + 0xDC, rd32(list)); vm_write32(list, c);
 }
@@ -367,7 +368,7 @@ static void n_35E5D8(ppu_context* ctx)
 }
 /* ---- 0035DBC0: parts r4 and r5 cut each other. r8: places {corners of r4 inside r5, edge stretches}; for each, over the groups of faces of r5 that met there, the face that
  * needs the shortest way out gives the direction, and every corner and stretch behind it becomes a contact (list r9). r6: the groups. */
-namespace {
+PORT_LOCAL_NS {
 struct CutSet { std::vector<float> x, y, z; std::vector<__m128> p; std::vector<uint32_t> id; };
 uint32_t face_group(uint32_t T, uint32_t face)   /* 0035AB70: its entry, made if there is none */
 {
@@ -434,7 +435,7 @@ static void phys_say(uint32_t fn, std::atomic<unsigned>* c, bool ok, unsigned ev
 static void both_0CF3C0(ppu_context* ctx)   /* the original; each step inside is done twice (below), and the pick is compared */
 {
     static std::atomic<unsigned> n[2]; const uint32_t L = (uint32_t)ctx->gpr[3], w = (uint32_t)ctx->gpr[4]; alignas(16) ppu_context c = *ctx;
-    t_sol_want = w; func_000CF3C0(ctx); drain(ctx); t_sol_want = 0; phys_say(0xCF3C0, n, sol_pick(&c, L, w) == 0, 10000, " (not finished)");
+    t_sol_want = w; func_000CF3C0(ctx); drain(ctx); t_sol_want = 0; phys_say(PGM(0xCF3C0), n, sol_pick(&c, L, w) == 0, 10000, " (not finished)");
 }
 static bool same_num(const uint8_t* a, const uint8_t* b, uint32_t n)   /* equal, or both not a number */
 { for (uint32_t i = 0; i < n; i += 4) { uint32_t x, y; memcpy(&x, a + i, 4); memcpy(&y, b + i, 4); if (x != y && ((_byteswap_ulong(x) & 0x7FFFFFFF) <= 0x7F800000 || (_byteswap_ulong(y) & 0x7FFFFFFF) <= 0x7F800000)) return false; } return true; }
@@ -448,12 +449,12 @@ static void both_372EF0(ppu_context* ctx)
     for (int k = 0; k < 3; k++) { v1[k].assign(vm_base + R[k].p, vm_base + R[k].p + R[k].n); memcpy(vm_base + R[k].p, v0[k].data(), R[k].n); }
     n_372EF0(&c); drain(&c); bool ok = c.gpr[3] == ctx->gpr[3];
     for (int k = 0; k < 3; k++) if (memcmp(vm_base + R[k].p, v1[k].data(), R[k].n)) { ok = ok && k < 2 && same_num(vm_base + R[k].p, v1[k].data(), R[k].n); memcpy(vm_base + R[k].p, v1[k].data(), R[k].n); }
-    phys_say(0x372EF0, n, ok && pick, 10000, pick ? "" : " (other pick)");
+    phys_say(PGM(0x372EF0), n, ok && pick, 10000, pick ? "" : " (other pick)");
 }
 static void both_487530(ppu_context* ctx)
 {
     static std::atomic<unsigned> n[2]; alignas(16) ppu_context c = *ctx; const uint32_t d = (uint32_t)c.gpr[3], s = (uint32_t)c.gpr[4]; func_00487530(ctx); if (d - s + 63 < 127) return;
-    uint8_t w[64]; uint8_t* const o = vm_base + (d & ~15u); memcpy(w, o, 64); n_487530(&c); const bool ok = !memcmp(w, o, 64); if (!ok) memcpy(o, w, 64); phys_say(0x487530, n, ok, 100000, "");
+    uint8_t w[64]; uint8_t* const o = vm_base + (d & ~15u); memcpy(w, o, 64); n_487530(&c); const bool ok = !memcmp(w, o, 64); if (!ok) memcpy(o, w, 64); phys_say(PGM(0x487530), n, ok, 100000, "");
 }
 static bool same_contact(uint32_t c, const uint8_t* was)   /* everything set before the owners are asked */
 {
@@ -464,13 +465,13 @@ static void both_35C4D0(ppu_context* ctx)
 {
     static std::atomic<unsigned> n[2]; alignas(16) ppu_context c = *ctx; const NewContact q = con_args(ctx); const uint32_t list = rd32((uint32_t)c.gpr[1] + 0x94); func_0035C4D0(ctx); drain(ctx);
     const uint32_t k = rd32(list); if (!k) return; uint8_t was[0xE0]; memcpy(was, vm_base + k, 0xE0); c.gpr[1] -= 0x200; con_fill(&c, k, q, false); const bool ok = same_contact(k, was); memcpy(vm_base + k, was, 0xE0);
-    phys_say(0x35C4D0, n, ok, 10000, "");
+    phys_say(PGM(0x35C4D0), n, ok, 10000, "");
 }
 static void both_35E5D8(ppu_context* ctx)
 {
     static std::atomic<unsigned> n[2]; static thread_local std::vector<uint8_t> was; alignas(16) ppu_context c = *ctx; const uint32_t o = (uint32_t)c.gpr[8]; func_0035E5D8(ctx); drain(ctx);
     const size_t len = (size_t)(uint32_t)ctx->gpr[3] * 0x70; was.assign(vm_base + o, vm_base + o + len);
-    n_35E5D8(&c); const bool ok = c.gpr[3] == ctx->gpr[3] && !memcmp(was.data(), vm_base + o, len); if (!ok) memcpy(vm_base + o, was.data(), len); phys_say(0x35E5D8, n, ok, 1000, "");
+    n_35E5D8(&c); const bool ok = c.gpr[3] == ctx->gpr[3] && !memcmp(was.data(), vm_base + o, len); if (!ok) memcpy(vm_base + o, was.data(), len); phys_say(PGM(0x35E5D8), n, ok, 1000, "");
 }
 static void both_35DBC0(ppu_context* ctx)
 {
@@ -481,7 +482,7 @@ static void both_35DBC0(ppu_context* ctx)
         ok = ok && eq(k + 0x10, q.at) && eq(k + 0xA0, q.plane) && rdf(k + 0xC4) == q.dist && rd32(k + 0xD0) == q.type && rd32(k + 0xC0) == q.kind && rd32(k) == q.a && rd32(k + 0x50) == q.b
             && (q.type == 1 ? !((rd32(k + 0x40) ^ q.fa[0]) & 0xFFFF0000u) || rd32(k + 0x40) == q.fa[0] : rd32(k + 0x40) == q.fa[0]) && rd32(k + 0x44) == q.fa[1] && !((rd32(k + 0x90) ^ q.fb[0]) >> 16) && rd32(k + 0x94) == q.fb[1];
     }
-    phys_say(0x35DBC0, n, ok && k == old && !i, 1000, "");
+    phys_say(PGM(0x35DBC0), n, ok && k == old && !i, 1000, "");
 }
 static void both_0CEF88(ppu_context* ctx)   /* the new one fills the original's two blocks again, asks for no memory */
 {
@@ -495,5 +496,5 @@ static void both_0CEF88(ppu_context* ctx)   /* the new one fills the original's 
     for (int k = 3; k < 5; k++) memset(vm_base + R[k].p, 0x55, R[k].n);
     sol_row(&c, L, a, r, got); bool ok = true;
     for (int k = 0; k < 5; k++) if (memcmp(vm_base + R[k].p, v1[k].data(), R[k].n)) { ok = ok && same_num(vm_base + R[k].p, v1[k].data(), R[k].n); memcpy(vm_base + R[k].p, v1[k].data(), R[k].n); }
-    phys_say(0xCEF88, n, ok && pick, 10000, pick ? "" : " (other pick)");
+    phys_say(PGM(0xCEF88), n, ok && pick, 10000, pick ? "" : " (other pick)");
 }

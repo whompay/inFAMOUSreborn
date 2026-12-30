@@ -1,4 +1,4 @@
-//! infamous-installer: builds the inFamous (BCES00220) PC recompilation from the player's own
+//! infamous-installer: builds the inFamous (BCES00220, BCUS98119) PC recompilation from the player's own
 //! copy of the game. The game code is regenerated here; the patches quote parts of it.
 //!
 //!   infamous-installer                       interactive install (double-click)
@@ -11,7 +11,7 @@
 use infamous_installer::{
     bail, game, hash, iso, lock, manifest, payload, pipeline, toolchain, update, util,
 };
-use manifest::Manifest;
+use manifest::{Edition, Manifest};
 use pipeline::Vars;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -195,11 +195,8 @@ impl Session {
         if let Some(g) = &self.o.game {
             return game::locate(g);
         }
-        if let Some(l) = &self.m.link_name {
-            let p = self.root.join(l);
-            if p.join("PS3_GAME").is_dir() {
-                return game::locate(&p);
-            }
+        if let Some(p) = self.m.installed_game(&self.root) {
+            return game::locate(&p);
         }
         if self.o.yes {
             bail!("pass --game <folder that contains PS3_GAME>");
@@ -228,11 +225,12 @@ impl Session {
             g.title_id(),
             g.root.display()
         ));
-        if !self.m.title_ids.is_empty() && !self.m.title_ids.iter().any(|t| t == g.title_id()) {
+        let ids = self.m.title_ids();
+        if !ids.is_empty() && !ids.iter().any(|t| t == g.title_id()) {
             let msg = format!(
-                "this port is for {} ({}), but the dump is {} [{}]",
+                "this port is for {}, {}, but the dump is {} [{}]",
                 self.m.game_title,
-                self.m.title_ids.join(", "),
+                self.m.releases(),
                 g.title(),
                 g.title_id()
             );
@@ -339,19 +337,39 @@ impl Session {
     }
 }
 
-fn eboot_hash_check(s: &Session, elf: &Path, lock: Option<&lock::Lock>) -> Result<String> {
+/// The patch set's results for this release of the game.
+fn load_lock(s: &Session, ed: &Edition) -> Result<lock::Lock> {
+    lock::Lock::load(&s.installer_dir.join(&ed.lock))?.ctx(|| {
+        format!(
+            "installer/{} is missing, so there is no patch set for the {} in this checkout.\n    \
+             (Maintainers: run `infamous-installer make-patches --game <dir>` on the development tree.)",
+            ed.lock, ed.name
+        )
+    })
+}
+
+fn eboot_hash_check(
+    s: &Session,
+    elf: &Path,
+    ed: &Edition,
+    lock: Option<&lock::Lock>,
+) -> Result<String> {
     let sha = hash::sha256_file(elf)?;
     util::info(&format!("EBOOT.elf sha256 {sha}"));
-    let mut expected: Vec<String> = s.m.eboot_sha256.clone();
+    let mut expected: Vec<String> = ed.eboot_sha256.clone();
     if let Some(e) = lock.and_then(|l| l.eboot.clone()) {
         expected.push(e);
     }
     if !expected.is_empty() && !expected.contains(&sha) {
-        let msg = "this EBOOT.elf is not the version the port was made from (expected the European release BCES00220, v1.00 disc executable)";
+        let msg = format!(
+            "this EBOOT.elf is not the version the port was made from (expected the program on the disc of the {}, {}, without game updates)",
+            ed.name,
+            ed.title_ids.join(", ")
+        );
         if !s.o.force {
             bail!("{msg}.\n    --force tries anyway; expect the patch step to fail.");
         }
-        util::warn(msg);
+        util::warn(&msg);
     }
     Ok(sha)
 }
@@ -359,18 +377,12 @@ fn eboot_hash_check(s: &Session, elf: &Path, lock: Option<&lock::Lock>) -> Resul
 fn cmd_install(s: &Session) -> Result<()> {
     println!("{} PC port installer", s.m.game_title);
     println!("Checkout: {}", s.root.display());
-    let lock = lock::Lock::load(&s.installer_dir.join("generated.lock"))?;
-    if lock.is_none() {
-        bail!(
-            "installer/generated.lock is missing, so there is no patch set for this checkout.\n    \
-             (Maintainers: run `infamous-installer make-patches --game <dir>` on the development tree.)"
-        );
-    }
-    let lock = lock.unwrap();
 
     util::heading("Game files");
     let g = s.game()?;
     s.check_title(&g)?;
+    let ed = s.m.edition(g.title_id());
+    let lock = load_lock(s, ed)?;
 
     // A tree whose generated files are already final (the maintainer's own tree, or an earlier
     // install that finished) only needs building.
@@ -404,12 +416,16 @@ fn cmd_install(s: &Session) -> Result<()> {
         }
     }
 
+    // Everything was finished once and does not match now (an update that stopped before this point, or a damaged
+    // file): steps marked as done made something else, so they all run again.
+    let regen = s.o.regen || (!ready && state.applied);
+
     let py = s.python()?;
     util::heading("Executable");
     let elf = s.eboot(&g, Some(&py))?;
-    let sha = eboot_hash_check(s, &elf, Some(&lock))?;
+    let sha = eboot_hash_check(s, &elf, ed, Some(&lock))?;
 
-    if let Some(l) = &s.m.link_name {
+    if let Some(l) = &ed.link_name {
         pipeline::link_game(&s.root, l, &g.root)?;
     }
 
@@ -427,7 +443,7 @@ fn cmd_install(s: &Session) -> Result<()> {
             Vec::new()
         };
         util::heading("Regenerating the game code from your files");
-        let failed = pipeline::run_steps(&s.m, &s.root, &vars, &sha, s.o.regen)?;
+        let failed = pipeline::run_steps(&s.m, ed, &s.root, &vars, &sha, regen)?;
         if !failed.is_empty() {
             util::warn(&format!(
                 "optional steps failed: {} (the matching features stay off)",
@@ -457,14 +473,16 @@ fn cmd_install(s: &Session) -> Result<()> {
         util::heading("Sources are ready (--no-build)");
         return Ok(());
     }
-    let exe = build(s, &mut vars)?;
+    let exe = build(s, ed, &mut vars)?;
     let launcher = write_launcher(s, &vars, &exe, &elf)?;
+    // An update that stopped after its files were in is finished by this as well.
+    let _ = std::fs::remove_file(s.root.join(".installer").join("update.pending"));
     util::heading("Done");
     util::info(&format!("Start the game with: {}", launcher.display()));
     Ok(())
 }
 
-fn build(s: &Session, vars: &mut Vars) -> Result<PathBuf> {
+fn build(s: &Session, ed: &Edition, vars: &mut Vars) -> Result<PathBuf> {
     util::heading("Compiler");
     let env = toolchain::detect_build_env()?;
     if let Some(vs) = &env.vs_path {
@@ -512,7 +530,8 @@ fn build(s: &Session, vars: &mut Vars) -> Result<PathBuf> {
         Ok(c)
     };
     util::heading("Configuring (CMake)");
-    util::run(&mut mk(configure)?)?;
+    let configure: Vec<String> = configure.iter().chain(&ed.configure).cloned().collect();
+    util::run(&mut mk(&configure)?)?;
     util::heading("Compiling -- the lifted code is huge; expect a long first build");
     let log = PathBuf::from(vars.expand(&s.m.build_log)?);
     toolchain::run_logged(&mut mk(compile)?, &log)?;
@@ -617,6 +636,13 @@ fn cmd_update(s: &Session) -> Result<()> {
         util::heading("Downloading the update");
         util::write_file(&pending_marker, plan.commit.as_bytes())?;
         update::apply(&s.root, &remote, &plan, &mut |l| util::info(&l))?;
+        // The list of files made on this PC came from the old version, and it holds back new
+        // hand-written files in those folders: ask again with the list that has just arrived.
+        let m = Manifest::load(&s.installer_dir.join("infamous.toml"))?;
+        let rest = update::plan(&s.root, &m, &remote)?;
+        if !rest.is_empty() && rest.commit == plan.commit {
+            update::apply(&s.root, &remote, &rest, &mut |l| util::info(&l))?;
+        }
         util::info(&format!("Files updated to version {short}."));
     } else {
         util::info(
@@ -627,12 +653,6 @@ fn cmd_update(s: &Session) -> Result<()> {
     // Rebuild with the (possibly new) manifest and patch set. Regenerate only if the patch set's
     // results are no longer what is on disk; files that come out identical keep their timestamps.
     let m = Manifest::load(&s.installer_dir.join("infamous.toml"))?;
-    let lock = lock::Lock::load(&s.installer_dir.join("generated.lock"))?
-        .ctx(|| "the update has no installer/generated.lock")?;
-    let regen = !pipeline::lock_satisfied(&s.root, &lock)?;
-    if regen {
-        util::info("The port's patches changed: the game code is regenerated from your files (a few minutes).");
-    }
     let o = Opts {
         cmd: "install".into(),
         root: Some(s.root.clone()),
@@ -641,17 +661,22 @@ fn cmd_update(s: &Session) -> Result<()> {
         build_jobs: s.o.build_jobs,
         rpcs3: s.o.rpcs3.clone(),
         yes: true,
-        regen,
         keep_mtimes: true,
         force: s.o.force,
         ..Default::default()
     };
-    let s2 = Session {
+    let mut s2 = Session {
         o,
         root: s.root.clone(),
         installer_dir: s.installer_dir.clone(),
         m,
     };
+    let id = s2.game()?.title_id().to_string();
+    let lock = load_lock(&s2, s2.m.edition(&id))?;
+    s2.o.regen = !pipeline::lock_satisfied(&s2.root, &lock)?;
+    if s2.o.regen {
+        util::info("The port's patches changed: the game code is regenerated from your files (a few minutes).");
+    }
     cmd_install(&s2)?;
     let _ = std::fs::remove_file(&pending_marker);
     util::info(&format!("Updated to version {short}."));
@@ -669,6 +694,15 @@ fn write_update_script(s: &Session) -> Result<()> {
         &s.root.join(format!("Update {}.cmd", s.m.game_title)),
         t.as_bytes(),
     )
+}
+
+/// A path for a .cmd file: from the file's own folder where possible (then the folder can be moved);
+/// `%` has a meaning there.
+fn cmd_path(root: &Path, p: &Path) -> String {
+    match util::rel_slash(&util::absolute(root), &util::absolute(p)) {
+        Some(r) => format!("%~dp0{}", r.replace('/', "\\").replace('%', "%%")),
+        None => util::path_str(p).replace('%', "%%"),
+    }
 }
 
 fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<PathBuf> {
@@ -696,8 +730,11 @@ fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<Pa
     let err = vars.expand(s.m.launch_stderr.as_deref().unwrap_or(""))?;
     write_launch_file(s, vars, exe, elf, &cwd, &out, &err)?;
     if cfg!(windows) {
-        let mut t = String::from("@echo off\r\nrem Created by infamous-installer. Re-run the installer to regenerate.\r\nsetlocal\r\n");
-        t.push_str(&format!("cd /d \"{cwd}\"\r\n"));
+        let mut t = String::from("@echo off\r\nrem Created by infamous-installer. Re-run the installer to regenerate.\r\nchcp 65001 >nul\r\nsetlocal\r\n");
+        t.push_str(&format!(
+            "cd /d \"{}\"\r\n",
+            cmd_path(&s.root, Path::new(&cwd))
+        ));
         for (k, v) in &s.m.launch_env {
             t.push_str(&format!("set \"{k}={}\"\r\n", vars.expand(v)?));
         }
@@ -710,8 +747,8 @@ fn write_launcher(s: &Session, vars: &Vars, exe: &Path, elf: &Path) -> Result<Pa
         }
         t.push_str(&format!(
             "\"{}\" \"{}\"{redir}\r\n",
-            exe.display(),
-            elf.display()
+            cmd_path(&s.root, exe),
+            cmd_path(&s.root, elf)
         ));
         t.push_str("if errorlevel 1 (\r\n  echo The game exited with an error. Logs are in the folder above.\r\n  pause\r\n)\r\n");
         let p = s.root.join(format!("{}.cmd", s.m.launch_name));
@@ -837,8 +874,8 @@ fn cmd_package(s: &Session) -> Result<()> {
         s.o.out
             .clone()
             .ctx(|| "package needs --out <inFamous.exe>")?;
-    if lock::Lock::load(&s.installer_dir.join("generated.lock"))?.is_none() {
-        bail!("installer/generated.lock is missing; run make-patches first");
+    for ed in &s.m.editions {
+        load_lock(s, ed)?;
     }
     let me = std::env::current_exe()?;
     let dir = me.parent().ctx(|| "no exe folder")?.to_path_buf();
@@ -850,10 +887,7 @@ fn cmd_package(s: &Session) -> Result<()> {
             launcher.display()
         );
     }
-    let mut skip = Vec::new();
-    if let Some(l) = &s.m.link_name {
-        skip.push(l.clone());
-    }
+    let mut skip = s.m.link_names();
     if let Some(r) = util::rel_slash(&util::absolute(&s.root), &util::absolute(&out)) {
         if let Some((d, _)) = r.rsplit_once('/') {
             skip.push(d.to_string());
@@ -923,11 +957,20 @@ fn cmd_doctor(s: &Session) -> Result<()> {
         }
     }
     util::heading("Patch set");
-    match lock::Lock::load(&s.installer_dir.join("generated.lock"))? {
-        Some(l) => util::info(&format!("OK  {} generated files described", l.files.len())),
-        None => {
-            ok = false;
-            util::info("MISSING  installer/generated.lock (maintainer: run make-patches)");
+    for ed in &s.m.editions {
+        match lock::Lock::load(&s.installer_dir.join(&ed.lock))? {
+            Some(l) => util::info(&format!(
+                "OK  {}: {} generated files described",
+                ed.name,
+                l.files.len()
+            )),
+            None => {
+                ok = false;
+                util::info(&format!(
+                    "MISSING  installer/{} (maintainer: run make-patches)",
+                    ed.lock
+                ));
+            }
         }
     }
     if s.o.game.is_some() {
@@ -957,6 +1000,7 @@ fn cmd_make_patches(s: &Session) -> Result<()> {
     util::heading("Game files");
     let g = s.game()?;
     s.check_title(&g)?;
+    let ed = s.m.edition(g.title_id());
     let py = s.python()?;
     let elf = s.eboot(&g, Some(&py))?;
     let sha = hash::sha256_file(&elf)?;
@@ -965,7 +1009,7 @@ fn cmd_make_patches(s: &Session) -> Result<()> {
     let fresh = s.root.join(".installer").join("fresh");
     if fresh.exists() && !s.o.keep_fresh {
         util::info(&format!("Removing the previous {}", fresh.display()));
-        if let Some(l) = &s.m.link_name {
+        for l in s.m.link_names() {
             let link = fresh.join(l);
             if std::fs::symlink_metadata(&link).is_ok() {
                 pipeline::remove_link(&link)?;
@@ -982,7 +1026,7 @@ fn cmd_make_patches(s: &Session) -> Result<()> {
             fresh.display()
         ));
     }
-    if let Some(l) = &s.m.link_name {
+    if let Some(l) = &ed.link_name {
         pipeline::link_game(&fresh, l, &g.root)?;
     }
     let mut vars = pipeline::workspace_vars(&s.m, &fresh, &s.installer_dir);
@@ -991,12 +1035,13 @@ fn cmd_make_patches(s: &Session) -> Result<()> {
     vars.set("jobs", s.jobs().to_string());
 
     util::heading("Running the pipeline on the clean tree");
-    let failed = pipeline::run_steps(&s.m, &fresh, &vars, &sha, s.o.regen)?;
+    let failed = pipeline::run_steps(&s.m, ed, &fresh, &vars, &sha, s.o.regen)?;
     if !failed.is_empty() {
         util::warn(&format!("optional steps failed: {}", failed.join(", ")));
     }
     util::heading("Diffing the pipeline's output against your tree");
-    let findings = pipeline::build_patch_set(&s.m, &fresh, &s.root, &s.installer_dir, &sha)?;
+    let findings =
+        pipeline::build_patch_set(&s.m, &fresh, &s.root, &s.installer_dir, &ed.lock, &sha)?;
     if !findings.is_empty() {
         util::heading(&format!(
             "{} file(s) need attention before this patch set can be published",
@@ -1010,7 +1055,10 @@ fn cmd_make_patches(s: &Session) -> Result<()> {
         }
     }
     util::heading("Done");
-    util::info("Commit installer/generated.lock and installer/patches/ with the port.");
+    util::info(&format!(
+        "Commit installer/{} and installer/patches/ with the port.",
+        ed.lock
+    ));
     Ok(())
 }
 
@@ -1082,4 +1130,46 @@ fn main() {
         util::prompt("\nPress Enter to close this window.");
     }
     std::process::exit(code);
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unusual_folder_names() {
+        let base = std::env::temp_dir().join(format!("infamous-names-{}", std::process::id()));
+        for n in [
+            "plain",
+            "with space",
+            "R&D",
+            "a^b",
+            "a,b=c;d",
+            "100%",
+            "J\u{e9}r\u{f4}me",
+            "Tom's (x86) & co",
+        ] {
+            let (root, game) = (base.join("i").join(n), base.join("g").join(n));
+            std::fs::create_dir_all(root.join("port")).unwrap();
+            std::fs::create_dir_all(&game).unwrap();
+            std::fs::write(game.join("f.txt"), "x").unwrap();
+            std::fs::write(root.join("port").join("p.txt"), "x").unwrap();
+            pipeline::link_game(&root, "Game", &game).unwrap();
+            assert!(root.join("Game").join("f.txt").is_file(), "link: {n}");
+            // The same way write_launcher makes its file.
+            let t = format!(
+                "@echo off\r\nchcp 65001 >nul\r\ncd /d \"{}\"\r\nif not exist p.txt exit 3\r\nif not exist \"{}\" exit 4\r\nexit 0\r\n",
+                cmd_path(&root, &root.join("port")),
+                cmd_path(&root, &game.join("f.txt"))
+            );
+            std::fs::write(root.join("t.cmd"), t).unwrap();
+            let st = std::process::Command::new(root.join("t.cmd"))
+                .status()
+                .unwrap();
+            assert_eq!(st.code(), Some(0), "cmd file: {n}");
+            pipeline::remove_link(&root.join("Game")).unwrap();
+            assert!(game.join("f.txt").is_file(), "game kept: {n}");
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
 }

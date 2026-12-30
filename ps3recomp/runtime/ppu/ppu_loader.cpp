@@ -20,6 +20,7 @@
 
 /* Hoisted: code below was added above the original include block, so these
  * have to be visible from here rather than 160 lines further down. */
+#include "ps3emu/region_addr.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -967,6 +968,10 @@ extern "C" int g_resv_store_active = -1;   /* -1 uninit, 0 off, 1 on */
 extern "C" void ppu_resv_register(ppu_context* c)
 {
     if (g_resv_store_active < 0) g_resv_store_active = getenv("PPU_RESV_STORE") ? 1 : 0;
+    long n = g_resv_ctx_n;
+    if (n > PPU_RESV_MAX) n = PPU_RESV_MAX;
+    for (long k = 0; k < n; k++)
+        if (g_resv_ctxs[k] == c) return;
     long i = _InterlockedExchangeAdd(&g_resv_ctx_n, 1);
     if (i < PPU_RESV_MAX) g_resv_ctxs[i] = c;
 }
@@ -3122,7 +3127,7 @@ static void ps3_indirect_call_v96(ppu_context* ctx)
                 s_icall_depth++;
                 if (g_vcall_sp < 128) g_vcall_stk[g_vcall_sp] = addr;
                 g_vcall_sp++;
-                if (__builtin_expect(s_itl_on, 0) && addr == 0x00274630u && ctx->thread_id == 1)   /* v123b: direct */
+                if (__builtin_expect(s_itl_on, 0) && addr == PGM(0x00274630u) && ctx->thread_id == 1)   /* v123b: direct */
                     itl_probe_274630(ctx);
                 fn(ctx);
                 while (g_trampoline_fn) {
@@ -3132,7 +3137,7 @@ static void ps3_indirect_call_v96(ppu_context* ctx)
                      * tail call; probe there, after the adjustment, with the r3 the gate sees. */
                     if (__builtin_expect(s_itl_on, 0) && ctx->thread_id == 1) {
                         static ppu_fn s_f274630 = nullptr; static int s_f_init = 0;
-                        if (!s_f_init) { s_f_init = 1; s_f274630 = ppu_lookup(0x00274630u); }
+                        if (!s_f_init) { s_f_init = 1; s_f274630 = ppu_lookup(PGM(0x00274630u)); }
                         if (s_f274630 && (void*)tf == (void*)s_f274630) itl_probe_274630(ctx);
                     }
                     tf(ctx);
@@ -3347,7 +3352,7 @@ static void ps3_indirect_call_impl(ppu_context* ctx)
        * A probe, not a fix: pass the config the object already holds and see
        * whether the engine then binds a screen target and draws. Scoped to the
        * exact call (target + null arg) so nothing else can be affected. */
-      if (addr == 0x000DBD84u && (uint32_t)ctx->gpr[4] == 0 && vm_base) {
+      if (addr == PGM(0x000DBD84u) && (uint32_t)ctx->gpr[4] == 0 && vm_base) {
           static int _ff = -1;
           static uint32_t _fixed = 0;
           if (_ff < 0) { const char* e = getenv("FLOW_FORCE_RTCFG");
@@ -4217,13 +4222,13 @@ static int mc_reserve_for_current_thread(const char* who, int abph, int abx)
     GSCSI gs = k ? (GSCSI)GetProcAddress(k, "GetSystemCpuSetInformation") : NULL;
     DWORD_PTR pm = 0, sm = 0;
     if (!gs || !GetProcessAffinityMask(GetCurrentProcess(), &pm, &sm) || !pm) { fprintf(stderr, "[MAINCORE] unavailable (no CPU set info)\n"); return 0; }
-    /* v242B PS3_MAINCORE_MIN_CPUS (default 20; 0 = old rule only): no exclusive physical cores when the process may use
+    /* v242B PS3_MAINCORE_MIN_CPUS (default 28, was 20: nothing between 16 and 28 was ever measured, and at 16 the four cores still cost 9 % on 2026-12-28; 0 = old rule only): no exclusive physical cores when the process may use
      * fewer logical CPUs. In-run A/B, main-thread reservation lifted vs kept: 8 CPUs (b988) +3.1 fps (+6 %), lows +2.4/+2.2;
      * 12 CPUs (b989) +6.0 fps (+13 %), lows +6.8/+6.3; 16 CPUs (b991) +8.1 fps (+23 %), lows +5.3/+5.2 (the reserved
      * cores' SMT siblings idle while ~100 threads share the rest); 28 CPUs (b993) the reservation still WINS
      * (+1.7 fps, lows +3.1/+2.5) -> unchanged on the 28-CPU PC. */
     { static int s_minc = -1;
-      if (s_minc < 0) { const char* e = getenv("PS3_MAINCORE_MIN_CPUS"); s_minc = (e && *e) ? atoi(e) : 20; if (s_minc < 0) s_minc = 0; }
+      if (s_minc < 0) { const char* e = getenv("PS3_MAINCORE_MIN_CPUS"); s_minc = (e && *e) ? atoi(e) : 28; if (s_minc < 0) s_minc = 0; }
       const int ncpu = (int)__builtin_popcountll((unsigned long long)pm);
       if (ncpu < s_minc) { fprintf(stderr, "[MAINCORE] v242B not used for %s: %d logical CPUs in the affinity < PS3_MAINCORE_MIN_CPUS %d\n", who, ncpu, s_minc); return 0; } }
     ULONG len = 0; gs(NULL, 0, &len, GetCurrentProcess(), 0);

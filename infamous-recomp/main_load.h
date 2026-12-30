@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* local: zone loading and object creation, written by hand (included by main_native.cpp, 2026-12-21). Same results bit for bit.
  *
  * ---- 001E4408(query r3, polygon r4, matrix r5, node r6, sink r7): cuts a convex polygon along the planes of a 2D tree and gives
@@ -8,7 +9,7 @@
  * polygon: +4 points, +10 points of 16 bytes. node: normal x, y, distance, s16 behind, s16 in front (>= 0: nodes further on, -1 nothing,
  * else leaf). sink: +4 total size, +8 triangles of 40 (three points, size, instance), +C how many, +14 at most. */
 unsigned g_cut[8];   /* offline test: calls, empty lists, handed back, why: 3 too deep, 4 child 0, 5 one crossing only, 6 too many points */
-namespace {
+PORT_LOCAL_NS {
 struct SpawnCut {
     enum { MAXP = 48, DEEP = 200 };
     struct Poly { int n; __m128 p[MAXP], t[MAXP]; };
@@ -77,7 +78,7 @@ struct SpawnCut {
 static bool spawn_cut(ppu_context* ctx)
 {
     const uint32_t q = (uint32_t)ctx->gpr[3], poly = (uint32_t)ctx->gpr[4], m = (uint32_t)ctx->gpr[5], node = (uint32_t)ctx->gpr[6], sink = (uint32_t)ctx->gpr[7], toc = (uint32_t)ctx->gpr[2];
-    if (rd32(rd32(rd32(sink))) != 0x245C98) return false;
+    if (rd32(rd32(rd32(sink))) != PGM(0x245C98)) return false;
     g_cut[0]++; if ((int32_t)rd32(q + 0x34) <= 0) { g_cut[1]++; return true; }   /* an empty list (most instances): every leaf would be refused, the original still cuts through the whole tree */
     const int n = (int)rd32(poly + 4); if (n < 1 || n > 24) return false;
     SpawnCut c; const uint32_t A = rd32(toc - 0x7CE4), B = rd32(toc - 0x7C5C);
@@ -98,7 +99,7 @@ static void n_1E4408(ppu_context* ctx) { if (!spawn_cut(ctx)) func_001E4408(ctx)
 static void both_1E4408(ppu_context* ctx)   /* the original, then the new one over it: same triangles, count and total */
 {
     static unsigned n, bad, fell; const uint32_t sink = (uint32_t)ctx->gpr[7]; const ppu_context c0 = *ctx; const uint32_t cnt = rd32(sink + 0xC), tot = rd32(sink + 4), data = rd32(sink + 8);
-    func_001E4408(ctx); drain(ctx); const uint32_t c1 = rd32(sink + 0xC), t1 = rd32(sink + 4); if (rd32(rd32(rd32(sink))) != 0x245C98) return;
+    func_001E4408(ctx); drain(ctx); const uint32_t c1 = rd32(sink + 0xC), t1 = rd32(sink + 4); if (rd32(rd32(rd32(sink))) != PGM(0x245C98)) return;
     const size_t len = c1 > cnt ? (size_t)(c1 - cnt) * 64 : 0; static std::vector<uint8_t> was; was.assign(vm_base + data + cnt * 64, vm_base + data + cnt * 64 + len);
     vm_write32(sink + 0xC, cnt); vm_write32(sink + 4, tot); alignas(16) ppu_context c = c0; n++;
     if (!spawn_cut(&c)) { fell++; vm_write32(sink + 0xC, c1); vm_write32(sink + 4, t1); if (len) memcpy(vm_base + data + cnt * 64, was.data(), len); }
@@ -110,7 +111,7 @@ static void both_1E4408(ppu_context* ctx)   /* the original, then the new one ov
  * of the place, else so many places in a row). Kinds: 0 pointer, 1 pointer to a table entry (index and flag 2), 2 the same with the top bit. Places are
  * translated by a sorted list of parts of 1C (0037C310: +4 size, +8 from, +C where it is now). The time goes to waiting for memory
  * all over the area: here places are found 32 at a time and asked for ahead. */
-namespace {
+PORT_LOCAL_NS {
 struct Place {
     uint32_t parts; int n; uint32_t hint;
     uint32_t find(uint32_t v)   /* 0: nowhere. hint: the part of the last one found */

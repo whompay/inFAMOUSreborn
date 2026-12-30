@@ -10,12 +10,12 @@
 #include <string.h>
 
 volatile int g_lab_on, g_lab_arm, g_lab_main, g_lab_rf, g_lab_walk, g_lab_wid[PS3_LAB_WIDS], g_lab_job, g_lab_job_pct, g_lab_pm, g_lab_opt = -1, g_lab_chr, g_lab_far;   /* g_lab_chr: chr:<pct>, the characters' tasks (anim_par.cpp) */
-volatile int g_lab_sw, g_lab_mc; static volatile int s_burn; static int s_burn_max;
+volatile int g_lab_sw, g_lab_mc, g_lab_hot; static volatile int s_burn; static int s_burn_max;
 volatile long long g_lab_ticks[PS3_LAB_WIDS], g_lab_run[PS3_LAB_WIDS], g_lab_added[PS3_LAB_NADD];
 volatile long g_lab_jobs[PS3_LAB_WIDS][3];
 volatile long long g_lab_mod[PS3_LAB_ARMS][64][2];   /* per setting and job module (overlay id - 200): ticks, jobs */
 
-typedef struct { char name[96]; char off[4][40]; int noff, main, rf, walk, wid[PS3_LAB_WIDS], job, job_pct, rec, pm, opt, chr, far_, sw, burn, mc; } lab_arm;   /* opt: mask + 1, 0 = not given */
+typedef struct { char name[96]; char off[4][40]; int noff, main, rf, walk, wid[PS3_LAB_WIDS], job, job_pct, rec, pm, opt, chr, far_, sw, burn, mc, hot; } lab_arm;   /* opt: mask + 1, 0 = not given */
 typedef struct { float ms; int arm, key, point; float job[PS3_LAB_WIDS], run[PS3_LAB_WIDS], add[PS3_LAB_NADD], cpu, mainc; } lab_rec;   /* cpu, mainc: CPU time of the process / the main thread since the last frame */
 enum { LAB_MAXREC = 120000 };
 static lab_arm s_arm[PS3_LAB_ARMS]; static int s_narm;
@@ -38,6 +38,7 @@ static int lab_parse_part(lab_arm* a, const char* p)
     if (sscanf(p, "chr:%d", &pct) == 1 && pct >= 0) { a->chr = pct; return 1; }
     if (sscanf(p, "far:%d", &pct) == 1 && pct >= 0) { a->far_ = pct; return 1; }   /* infamous-recomp/main_far.h */
     if (sscanf(p, "sw:%d", &pct) == 1 && pct >= 0) { a->sw = pct; return 1; }
+    if (sscanf(p, "hot:%d", &pct) == 1 && pct >= 0 && pct < 65536) { a->hot = pct + 1; return 1; }   /* workloads whose idle lanes stay in the round */
     if (sscanf(p, "mc:%d", &pct) == 1 && pct >= 0) { a->mc = pct + 1; return 1; }
     if (sscanf(p, "burn:%d", &pct) == 1 && pct >= 0 && pct <= 16) { a->burn = pct; if (pct > s_burn_max) s_burn_max = pct; return 1; }
     if (sscanf(p, "pause:%d", &pct) == 1 && pct >= 0 && pct <= 16) { a->burn = -pct; if (pct > s_burn_max) s_burn_max = pct; return 1; }
@@ -89,7 +90,7 @@ static void lab_apply(int i)
     static const lab_arm none = {0};
     const lab_arm* a = i >= 0 ? &s_arm[i] : &none;
     for (int w = 0; w < PS3_LAB_WIDS; w++) g_lab_wid[w] = a->wid[w];
-    g_lab_job = a->job; g_lab_job_pct = a->job_pct; g_lab_pm = a->pm; g_lab_chr = a->chr; g_lab_far = a->far_; g_lab_sw = a->sw; g_lab_mc = a->mc; s_burn = a->burn; g_lab_opt = a->opt - 1;
+    g_lab_job = a->job; g_lab_job_pct = a->job_pct; g_lab_pm = a->pm; g_lab_chr = a->chr; g_lab_far = a->far_; g_lab_sw = a->sw; g_lab_mc = a->mc; g_lab_hot = a->hot; s_burn = a->burn; g_lab_opt = a->opt - 1;
     g_lab_main = a->main; g_lab_rf = a->rf; g_lab_walk = a->walk;
     g_lab_arm = i >= 0 ? i : 0;
     ps3_jobrec_arm(a->rec);

@@ -34,7 +34,7 @@ CTX_RESTORE = bytes.fromhex(''.join('30ff%02x%02x' % (0x38 + 2 * r, r) for r in 
 CTX_SAVE = bytes.fromhex(''.join('20ff%02x%02x' % (0x38 + 2 * r, r) for r in range(76)) + '35002780')
 FIXED = [
     # (name, LS org, bytes-source, extra starts)
-    ('pmA2C', 0xA2C, ('eboot', 0x68C380 + 0xA2C, 0x64), ()),
+    ('pmA2C', 0xA2C, ('eboot', int(os.environ.get('PS3_PM_OFFSET', '0x68CD80'), 0) - 0xA00 + 0xA2C, 0x64), ()),
     ('ctxrest', 0x3FEC0, ('const', None, None), ()),
     ('ctxsave', 0x3FEC0, ('const2', None, None), ()),
 ]
@@ -133,7 +133,7 @@ def main():
         pre_end = 0
         while pre_end < len(body) and not body[pre_end].startswith('void '):
             pre_end += 1
-        src.append(f'/* ---- blob {k} ({it["name"]}{", fixed LS 0x%X" % org if it["fixed"] else ""}): file 0x{it["file"]:X}, size 0x{size:X}, {len(lf.functions)} functions ---- */')
+        src.append(f'/* ---- blob {k} ({it["name"]}{", fixed LS 0x%X" % org if it["fixed"] else ""}): file 0x{it["file"] + (0x68CD80 - int(os.environ.get("PS3_PM_OFFSET", "0x68CD80"), 0) if it["file"] else 0):X}, size 0x{size:X}, {len(lf.functions)} functions ---- */')
         src.extend(body[pre_end:cut])
         for f in lf.functions:
             hdr.append(f'void {f.name}(spu_context* ctx);')

@@ -8,7 +8,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use eframe::egui::{self, Color32, RichText, Stroke};
-use infamous_installer::{icon as app_icon, launch, mods, saves, setup, util};
+use infamous_installer::{
+    icon as app_icon, launch, manifest::Manifest, mods, saves, sdk, setup, util,
+};
 use setup::{Check, GameInfo, GameProblem, GameSource, Installer, UpdateInfo};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -260,6 +262,24 @@ struct SavesPage {
     confirm: Option<(PathBuf, String)>,
 }
 
+/// A DLSS / FSR option was chosen that is not in this build: may its files be downloaded?
+struct AskKit {
+    kit: &'static sdk::Kit,
+    /// The option, set when the kit is in.
+    key: &'static str,
+    value: &'static str,
+    license: Arc<Mutex<Option<Result<String, String>>>>,
+    cards: Arc<Mutex<Option<Vec<String>>>>,
+}
+
+/// A kit being added, and the option to set afterwards.
+#[derive(Clone, Copy)]
+struct AddKit {
+    kit: &'static sdk::Kit,
+    key: &'static str,
+    value: &'static str,
+}
+
 struct App {
     page: Page,
     /// The open sub-tab of Settings.
@@ -268,8 +288,8 @@ struct App {
     payload_bytes: u64,
     load_error: Option<String>,
     title: String,
-    title_ids: Vec<String>,
-    link_name: String,
+    /// None when `load_error` is set.
+    manifest: Option<Manifest>,
     update_repo: Option<String>,
     update_branch: String,
     repaint: Arc<dyn Fn() + Send + Sync>,
@@ -314,6 +334,8 @@ struct App {
     /// Shown under the title once after an install, update or repair.
     notice: Option<String>,
     settings_only: bool,
+    ask_kit: Option<AskKit>,
+    adding: Option<AddKit>,
 }
 
 /// What the program was started for.
@@ -337,8 +359,7 @@ impl App {
             payload_bytes: 0,
             load_error: None,
             title: "inFamous".into(),
-            title_ids: vec!["BCES00220".into()],
-            link_name: "Infamous (Europe) (Fr,De,Es,It,Nl)".into(),
+            manifest: None,
             update_repo: None,
             update_branch: "main".into(),
             repaint,
@@ -376,6 +397,8 @@ impl App {
             saves_top: false,
             notice: None,
             settings_only: false,
+            ask_kit: None,
+            adding: None,
         };
         if let Start::Settings(l) = start {
             app.settings_only = true;
@@ -387,12 +410,9 @@ impl App {
             Ok(info) => {
                 app.payload_bytes = info.bytes;
                 app.title = info.manifest.game_title.clone();
-                app.title_ids = info.manifest.title_ids.clone();
                 app.update_repo = info.manifest.update_repo.clone();
                 app.update_branch = info.manifest.update_branch.clone();
-                if let Some(l) = info.manifest.link_name.clone() {
-                    app.link_name = l;
-                }
+                app.manifest = Some(info.manifest);
                 app.source = Some(info.source);
             }
             Err(e) => app.load_error = Some(e),
@@ -447,12 +467,15 @@ impl App {
         self.find_existing(dir.clone());
         self.home = Some(dir);
         self.updating = false;
+        self.adding = None;
         self.page = Page::Home;
     }
 
     fn set_launch(&mut self, l: launch::Launch) {
         let (exe, cache) = (l.exe.clone(), l.cache_path());
-        let st = launch::State::new(l);
+        // Adding a kit rebuilds the game, which needs an installation and the port's files.
+        let kits = !self.settings_only && self.source.is_some() && self.manifest.is_some();
+        let st = launch::State::new(l, kits);
         *self.features.lock().unwrap() = None;
         if st.features.is_none() {
             // Which upscalers this build has is only known after a look through the game's exe.
@@ -479,18 +502,23 @@ impl App {
 
     /// Run the installer over the existing install again: it checks every file and redoes what is missing.
     fn repair(&mut self) {
-        let (Some(dir), Some(source)) = (self.home.clone(), self.source.clone()) else {
+        let (Some(dir), Some(source), Some(m)) =
+            (self.home.clone(), self.source.clone(), &self.manifest)
+        else {
             return;
         };
+        let default = || dir.join(m.editions[0].link_name.as_deref().unwrap_or_default());
         let opts = setup::InstallOpts {
             source,
-            game: GameSource::Folder(dir.join(&self.link_name)),
+            game: GameSource::Folder(m.installed_game(&dir).unwrap_or_else(default)),
             location: dir,
             rpcs3: setup::find_rpcs3(),
             desktop_shortcut: false,
             start_menu: false,
             game_title: self.title.clone(),
-            link_name: self.link_name.clone(),
+            link_name: String::new(), // the game is a folder: nothing is copied
+            keep: true,
+            kit: self.adding.map(|a| a.kit),
         };
         self.installer = Some(Installer::start(opts, self.repaint.clone()));
         self.repairing = true;
@@ -498,6 +526,156 @@ impl App {
         self.confirm_cancel = false;
         self.show_log = false;
         self.page = Page::Installing;
+    }
+
+    /// Ask before a kit is downloaded, with its real license text.
+    fn ask_for_kit(&mut self, kit: &'static sdk::Kit, key: &'static str, value: &'static str) {
+        let (license, cards) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None)));
+        let (l, c, rp) = (license.clone(), cards.clone(), self.repaint.clone());
+        std::thread::spawn(move || {
+            let t = kit.license();
+            *l.lock().unwrap() = Some(t);
+            rp();
+        });
+        let rp = self.repaint.clone();
+        std::thread::spawn(move || {
+            let n = sdk::graphics_cards();
+            *c.lock().unwrap() = Some(n);
+            rp();
+        });
+        self.ask_kit = Some(AskKit {
+            kit,
+            key,
+            value,
+            license,
+            cards,
+        });
+    }
+
+    /// The question itself, over the page.
+    fn kit_question(&mut self, ctx: &egui::Context) {
+        let Some(a) = &self.ask_kit else { return };
+        let (k, key, value) = (a.kit, a.key, a.value);
+        let license = a.license.lock().unwrap().clone();
+        let cards = a.cards.lock().unwrap().clone();
+        let running = self
+            .game_settings
+            .as_ref()
+            .is_some_and(|s| saves::running(&s.launch.exe));
+        let screen = ctx.screen_rect();
+        // Darkens the page and keeps clicks away from it.
+        egui::Area::new("kit-shade".into())
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                ui.allocate_response(screen.size(), egui::Sense::click_and_drag());
+                ui.painter()
+                    .rect_filled(screen, 0.0, Color32::from_black_alpha(170));
+            });
+        let (mut yes, mut no, mut retry) = (false, false, false);
+        egui::Area::new("kit".into())
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(BG)
+                    .stroke(Stroke::new(1.0_f32, CARD_EDGE))
+                    .rounding(12.0_f32)
+                    .inner_margin(22.0_f32)
+                    .show(ui, |ui| {
+                        ui.set_width(600.0);
+                        ui.spacing_mut().item_spacing.y = 7.0;
+                        ui.label(RichText::new(format!("Add {}?", k.name)).size(24.0));
+                        ui.label(format!("This adds {}.", k.gives));
+                        ui.label(
+                            RichText::new(format!(
+                                "The files belong to {} and are not part of this port. If you agree to {}'s license, the \
+                                 launcher downloads them from {}'s own page (version {}, {}) and builds the game again, \
+                                 which takes some minutes.",
+                                k.owner,
+                                k.owner,
+                                k.owner,
+                                k.version,
+                                util::human_bytes(k.bytes())
+                            ))
+                            .color(MUTED),
+                        );
+                        let fits = match (&cards, k.card) {
+                            (Some(c), Some(want)) if !c.is_empty() => {
+                                c.iter().any(|n| n.contains(want))
+                            }
+                            _ => true,
+                        };
+                        let mut card_text = k.needs.to_string();
+                        if let Some(c) = cards.as_ref().filter(|c| !c.is_empty()) {
+                            card_text += &format!(" Yours: {}.", c.join(", "));
+                        }
+                        if !fits {
+                            card_text += " It will probably not work on this PC.";
+                        }
+                        ui.label(RichText::new(card_text).color(if fits { MUTED } else { WARN }));
+                        ui.label(RichText::new(k.terms).color(MUTED));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("{}'s license", k.owner)).strong());
+                            if ui.link(RichText::new("Open in browser").color(ACCENT_HI)).clicked() {
+                                setup::open_url(&k.license_page());
+                            }
+                            if ui.link(RichText::new("Where the files come from").color(ACCENT_HI)).clicked() {
+                                setup::open_url(&k.page());
+                            }
+                        });
+                        let text = match &license {
+                            None => "Loading the license...",
+                            Some(Ok(t)) => t,
+                            Some(Err(e)) => e,
+                        };
+                        egui::Frame::none()
+                            .fill(Color32::from_rgb(0x0B, 0x0D, 0x12))
+                            .stroke(Stroke::new(1.0_f32, CARD_EDGE))
+                            .rounding(8.0_f32)
+                            .inner_margin(10.0_f32)
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .max_height(150.0)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new(text).size(12.5).color(
+                                            if matches!(license, Some(Err(_))) {
+                                                BAD
+                                            } else {
+                                                Color32::from_rgb(0xB8, 0xC2, 0xCF)
+                                            },
+                                        ));
+                                    });
+                            });
+                        if running {
+                            ui.label(RichText::new("Close the game first.").color(WARN));
+                        }
+                        ui.add_space(4.0);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            ui.set_height(38.0);
+                            if matches!(license, Some(Err(_))) {
+                                retry = ui.add(primary("Try again")).clicked();
+                            } else {
+                                let can = matches!(license, Some(Ok(_))) && !running;
+                                yes = ui
+                                    .add_enabled(can, primary("I agree, download"))
+                                    .clicked();
+                            }
+                            no = ui.add(secondary("No")).clicked();
+                        });
+                    });
+            });
+        no |= ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if yes {
+            self.ask_kit = None;
+            self.adding = Some(AddKit { kit: k, key, value });
+            self.repair();
+        } else if no {
+            self.ask_kit = None;
+        } else if retry {
+            self.ask_for_kit(k, key, value);
+        }
     }
 
     /// Remember `dir` if it holds an installation and ask its installer whether GitHub has an update.
@@ -541,6 +719,7 @@ impl App {
             self.repaint.clone(),
         ));
         self.updating = true;
+        self.adding = None;
         self.repairing = false;
         self.confirm_cancel = false;
         self.show_log = false;
@@ -694,7 +873,10 @@ impl App {
         let (st, rp, ids) = (
             self.game_state.clone(),
             self.repaint.clone(),
-            self.title_ids.clone(),
+            self.manifest
+                .as_ref()
+                .map(|m| m.title_ids())
+                .unwrap_or_default(),
         );
         std::thread::spawn(move || {
             let r = match setup::check_game(&src, &ids) {
@@ -744,7 +926,8 @@ impl App {
         let (Some(game), Some(source)) = (self.game.clone(), self.source.clone()) else {
             return;
         };
-        let needs = self.game_info().map(|i| i.needs_rpcs3).unwrap_or(true);
+        let info = self.game_info();
+        let needs = info.as_ref().map(|i| i.needs_rpcs3).unwrap_or(true);
         let opts = setup::InstallOpts {
             source,
             location: PathBuf::from(self.location.trim()),
@@ -753,8 +936,16 @@ impl App {
             desktop_shortcut: self.desktop,
             start_menu: self.start_menu,
             game_title: self.title.clone(),
-            link_name: self.link_name.clone(),
+            link_name: self
+                .manifest
+                .as_ref()
+                .zip(info)
+                .and_then(|(m, i)| m.edition(&i.title_id).link_name.clone())
+                .unwrap_or_default(),
+            keep: false,
+            kit: None,
         };
+        self.adding = None;
         self.installer = Some(Installer::start(opts, self.repaint.clone()));
         self.repairing = false;
         self.updating = false;
@@ -793,7 +984,7 @@ impl App {
         card(ui, |ui| {
             ui.label(RichText::new("You will need").strong());
             for (t, d) in [
-                ("Your game", format!("A disc image (.iso) or game folder of {}, European release ({}).", self.title, self.title_ids.join(", "))),
+                ("Your game", format!("A disc image (.iso) or game folder of {}: {}.", self.title, self.manifest.as_ref().map(|m| m.releases()).unwrap_or_default())),
                 ("Disk space", format!("About {} free.", util::human_bytes(setup::space_needed(self.payload_bytes, 12 << 30)))),
                 ("Time", "The first build takes roughly 10 to 30 minutes, depending on your PC. It runs on its own.".into()),
             ] {
@@ -953,7 +1144,16 @@ impl App {
                     match &state {
                         GameState::Ok(i) => {
                             ui.label(
-                                RichText::new(format!("{}  ·  {}", i.title, i.title_id)).strong(),
+                                RichText::new(format!(
+                                    "{}  ·  {} ({})",
+                                    i.title,
+                                    self.manifest
+                                        .as_ref()
+                                        .map(|m| m.edition(&i.title_id).name.as_str())
+                                        .unwrap_or("?"),
+                                    i.title_id
+                                ))
+                                .strong(),
                             );
                         }
                         GameState::Checking | GameState::None => {
@@ -1146,17 +1346,22 @@ impl App {
             Some(Ok(())) => {
                 let dir = PathBuf::from(self.location.trim());
                 setup::remember_location(&self.title, &dir);
-                self.notice = Some(
-                    if self.updating {
-                        "The latest version is installed."
-                    } else if self.repairing {
-                        "Everything was checked and is in order."
-                    } else {
-                        "Installed. Have fun!"
-                    }
-                    .into(),
-                );
+                let added = self.adding;
+                self.notice = Some(if let Some(a) = added {
+                    format!("{} is added and switched on.", a.kit.name)
+                } else if self.updating {
+                    "The latest version is installed.".into()
+                } else if self.repairing {
+                    "Everything was checked and is in order.".into()
+                } else {
+                    "Installed. Have fun!".into()
+                });
                 self.open_home(dir);
+                if let (Some(a), Some(s)) = (added, &mut self.game_settings) {
+                    if let Err(e) = s.set_value(a.key, a.value) {
+                        self.home_error = Some(e);
+                    }
+                }
                 return;
             }
             Some(Err(e)) => {
@@ -1184,10 +1389,14 @@ impl App {
                 }
             }
             None => {
+                let adding;
                 Self::heading(
                     ui,
                     if self.updating {
                         "Updating"
+                    } else if let Some(a) = self.adding {
+                        adding = format!("Adding {}", a.kit.name);
+                        &adding
                     } else if self.repairing {
                         "Repairing"
                     } else {
@@ -1410,6 +1619,7 @@ impl App {
             return;
         };
         let mut change: Option<(&'static launch::Row, usize)> = None;
+        let mut ask = None;
         {
             card(ui, |ui| {
                 for &r in &rows {
@@ -1426,8 +1636,17 @@ impl App {
                                 .selected_text(r.names[cur])
                                 .show_ui(ui, |ui| {
                                     for (i, n) in r.names.iter().enumerate() {
-                                        if ui.selectable_label(i == cur, *n).clicked() && i != cur {
-                                            change = Some((r, i));
+                                        let kit = s.missing_kit(r, i);
+                                        let t = match kit {
+                                            Some(_) => RichText::new(format!("{n}  (download)"))
+                                                .color(MUTED),
+                                            None => RichText::new(*n),
+                                        };
+                                        if ui.selectable_label(i == cur, t).clicked() && i != cur {
+                                            match kit {
+                                                Some(k) => ask = Some((k, r.key, r.vals[i])),
+                                                None => change = Some((r, i)),
+                                            }
                                         }
                                     }
                                 });
@@ -1451,6 +1670,9 @@ impl App {
         });
         if let Err(e) = r {
             self.home_error = Some(e);
+        }
+        if let Some((k, key, value)) = ask {
+            self.ask_for_kit(k, key, value);
         }
         ui.add_space(8.0);
     }
@@ -2198,6 +2420,8 @@ impl eframe::App for App {
                     });
             });
 
+        self.kit_question(ctx);
+
         // Keep spinners moving while something runs in the background.
         let busy = {
             let r = self.reqs.lock().unwrap();
@@ -2322,6 +2546,21 @@ fn main() -> eframe::Result<()> {
             .with_icon(window_icon()),
         centered: true,
         ..Default::default()
+    };
+    // Tests keep the window off the screen, so it is in nobody's way.
+    #[cfg(feature = "shots")]
+    let options = if std::env::var_os("INFAMOUS_UI_SHOT").is_some() {
+        eframe::NativeOptions {
+            viewport: options
+                .viewport
+                .with_position([-4000.0, -4000.0])
+                .with_active(false)
+                .with_taskbar(false),
+            centered: false,
+            ..Default::default()
+        }
+    } else {
+        options
     };
     let r = eframe::run_native(
         "inFamous",

@@ -111,7 +111,52 @@ WK_INL int walk_visible(const walk_job* j, __m128 mn, __m128 mx)
 }
 
 /* the record's box (center and extent: a shift and three bytes each), moved by the transform */
-WK_INL int walk_box(const walk_job* j, spu_context* ctx, const uint8_t* q, const wk_xf* C, uint32_t sp, uint32_t planes)
+/* the job starts: does it draw the picture, and is there a picture to test against? */
+static __attribute__((noinline)) void walk_hide_begin(walk_job* j, __m128 cam, uint32_t planes)
+{
+    j->hide = 0; (void)planes;
+    if (!g_hide_on || !j->count || spu_native_mode() == 2) return;
+    ps3_hide_cam c; float x[4], y[4], z[4], p[4]; memset(&c, 0, sizeof c);
+    _mm_storeu_ps(x, j->fx); _mm_storeu_ps(y, j->fy); _mm_storeu_ps(z, j->fz); _mm_storeu_ps(p, cam); memcpy(c.pos, p, 12);
+    for (int i = 0; i < 4; i++) {
+        const float l = 1.0f / sqrtf(x[i] * x[i] + y[i] * y[i] + z[i] * z[i] + 1e-30f);
+        c.n[i][0] = x[i] * l; c.n[i][1] = y[i] * l; c.n[i][2] = z[i] * l;
+    }
+    /* the player's view is the one with an eye: its four sides meet in the camera. The sun's views (shadow maps) are boxes, two and two
+     * sides parallel. (More than 8 planes = blockers of the game's own in sight: as a sign of the player's view it failed wherever
+     * there were none, over the roofs for instance.) */
+    float d[4], away = 0.f, turn = 1.f; _mm_storeu_ps(d, j->fd);
+    for (int i = 0; i < 4; i++) {
+        const float l = 1.0f / sqrtf(x[i] * x[i] + y[i] * y[i] + z[i] * z[i] + 1e-30f), a = fabsf((x[i] * p[0] + y[i] * p[1] + z[i] * p[2] - d[i]) * l);
+        if (a > away) away = a;
+        for (int k = 0; k < i; k++) { const float t = hide_dot(c.n[i], c.n[k]); if (t < turn) turn = t; }
+    }
+    const int eye = away < 20.f && turn > -0.9999f;
+    __atomic_fetch_add(&g_hide_kind[(planes > 8) | eye << 1], 1, __ATOMIC_RELAXED);
+    if (g_lab_sw & 8192 ? planes <= 8 : !eye) return;      /* sw:8192 = the old sign */
+    ps3_hide_cam_now(&c);
+    j->hide = ps3_hide_begin(&j->hv, &c);
+    __atomic_fetch_add(&g_hide_st[j->hide ? 2 : 3], 1, __ATOMIC_RELAXED);
+}
+static __attribute__((noinline)) int walk_hidden(walk_job* j, __m128 mn, __m128 mx)
+{
+    j->hv.tests++;
+    if (__builtin_expect(g_hide_check > 1, 0)) { float a[4], b[4]; _mm_storeu_ps(a, mn); _mm_storeu_ps(b, mx); ps3_hide_note(a, b, 0); return 0; }   /* HIDE_CHECK=2: record */
+    if (__builtin_expect(g_hide_check, 0)) g_hide_st[6] += ps3_hide_box1(&j->hv.o[0], mn, mx, 0.0f, 1);
+    const int by = ps3_hide_box(&j->hv, mn, mx, HIDE_SLACK);
+    if (!by) return 0;
+    j->hv.hidden++;
+    if (__builtin_expect(g_hide_check, 0)) { float a[4], b[4]; _mm_storeu_ps(a, mn); _mm_storeu_ps(b, mx); ps3_hide_note(a, b, by); }
+    return 1;
+}
+static __attribute__((noinline)) void walk_hide_count(walk_job* j)
+{
+    __atomic_fetch_add(&g_hide_st[0], j->hv.tests, __ATOMIC_RELAXED); __atomic_fetch_add(&g_hide_st[1], j->hv.hidden, __ATOMIC_RELAXED);
+    if (j->hv.n > 1) { __atomic_fetch_add(&g_hide_old[0], j->hv.old, __ATOMIC_RELAXED); __atomic_fetch_add(&g_hide_old[1], j->hv.refused, __ATOMIC_RELAXED); __atomic_fetch_add(&g_hide_old[j->hv.n], 1, __ATOMIC_RELAXED); }
+    j->hv.tests = j->hv.hidden = j->hv.old = j->hv.refused = 0;
+}
+
+WK_INL int walk_box(walk_job* j, spu_context* ctx, const uint8_t* q, const wk_xf* C, uint32_t sp, uint32_t planes)
 {
     const __m128i b = _mm_loadl_epi64((const __m128i*)q);
     const __m128i c = _mm_sll_epi32(_mm_cvtepi8_epi32(_mm_srli_epi64(b, 8)), _mm_cvtsi32_si128(q[0] & 63));
@@ -129,6 +174,7 @@ WK_INL int walk_box(const walk_job* j, spu_context* ctx, const uint8_t* q, const
         d4_wq(ctx->ls + sp + 0x80, _mm_castps_si128(wmn)); d4_wq(ctx->ls + sp + 0x90, _mm_castps_si128(wmx));
         v = nat_50f3_4778_core(ctx->ls, planes, sp + 0x80);
     }
+    if (v && j->hide && walk_hidden(j, wmn, wmx)) return 0;
     return v;
 }
 
@@ -245,7 +291,7 @@ static __attribute__((noinline, hot)) uint32_t walk_stream(spu_context* ctx, int
     }
     walk_job* j = walk_job_of(ctx);
     if (!j) return 0x4D70u;
-    if (!j->ready) walk_planes(j, ls, planes, d4_r32(e.hdr + 0x20));
+    if (!j->ready) { walk_planes(j, ls, planes, d4_r32(e.hdr + 0x20)); walk_hide_begin(j, e.cam, d4_r32(e.hdr + 0x20)); }
     WK_COUNT(s_wk_calls);
 
     uint8_t* const xf = ls + sp + 0xA0;
@@ -380,6 +426,7 @@ next: {   /* this stream is done: the one fetched ahead, or the newest child */
 other:
     pc = 0x4D70u;
 done:
+    if (j->hide) walk_hide_count(j);
     if (moved) {   /* the registers of the stream it stopped in */
         const uint8_t* s = ls + sp + 0xE0u + 96u * (buf ^ 1u);
         ctx->gpr[92] = walk_rot(s + 0x40, 0); ctx->gpr[93] = walk_rot(s + 0x40, 4); ctx->gpr[94] = walk_rot(s + 0x40, 8);

@@ -33,10 +33,10 @@ def patch(old, text):
     return b''.join(out + src[at:])
 
 
-def run(root, patches, work):
+def run(root, patches, work, main_code=True):
     keep = os.path.join(work, 'lifted')
     lock = [l.split(' ', 3)[1:] for l in open(os.path.join(patches, 'base.lock'), encoding='utf-8').read().splitlines() if l.startswith('file ')]
-    lock = [e for e in lock if '/assets/' not in e[2]]
+    lock = [e for e in lock if '/assets/' not in e[2] and (main_code or '/recompiled/' not in e[2])]
     bad = []
     for base, fin, rel in lock:
         p, k = os.path.join(root, *rel.split('/')), os.path.join(keep, *rel.split('/'))

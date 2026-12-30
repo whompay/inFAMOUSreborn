@@ -4,7 +4,7 @@
  * (none: the point itself). First the place on a nearest to b's point, then the place on b nearest to that.
  * 000DA6D8: all of the list r3 +2C (next at +28) that a = r4 reaches (its radius at +40), at most 64, handed to 000DA2E8. */
 void func_000D9BE0(ppu_context*); void func_000DA6D8(ppu_context*); void func_000DA2E8(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 struct KSide { V m[4], at; uint32_t obj, line; };   /* placement of the part, the shape's point in the world */
 inline KSide k_side(uint32_t n)
 {

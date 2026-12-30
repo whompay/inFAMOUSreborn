@@ -15,6 +15,7 @@
  *
  * ANIM_PAR=<helpers> (0 = off, default 2: as fast as 3); in a LIVE_AB run opt: bit 2048 switches it. ANIM_PAR_STATS=1: numbers every 10 s.
  * Hooks: tools/zone_hooks.py (func_X_par calls in recompiled/). */
+#include "ps3emu/region_addr.h"
 #include "ppu_recomp.h"
 #include "anim_par.h"
 #include "../ps3recomp/include/ps3emu/ps3_lab.h"
@@ -110,7 +111,7 @@ static void area_init(void)
 }
 static void snapshot(void)                 /* main thread, no build in flight */
 {
-    const uint32_t t = g32(0x78BFC0u - 0x7960u); for (int i = 0; i < 8; i++) s_tab[i] = g32(t - 0x8000u + 4 * i);
+    const uint32_t t = g32(PGM(0x78BFC0u) - 0x7960u); for (int i = 0; i < 8; i++) s_tab[i] = g32(t - 0x8000u + 4 * i);
     s_obj_at = g32(s_tab[0]); s_nodes_at = g32(s_obj_at) & ~0xFFu;
     memcpy(s_obj, vm_base + s_obj_at, OBJ_SZ); memcpy(s_nodes, vm_base + s_nodes_at, NODE_SZ);
     s_gen++; s_fresh = true;
@@ -140,7 +141,7 @@ static void build(Helper* h, Slot* s)
     const unsigned csr = _mm_getcsr(); _mm_setcsr(s->csr); ppu_context* act = g_active_ctx; g_active_ctx = &c; t_h = h; const uint32_t tab = g_anim_tab; g_anim_tab = b + O_TAB + 0x8000u;
     run(func_003F6FB8, &c);
     g_anim_tab = tab; if (h->k2used || h->k3used || h->kbused) { oops("scratch left after a build:", h->k2used, h->kbused); h->k2used = 0; h->k3used = false; h->kbused = 0; }
-    lock(&s_qlock); c.gpr[3] = s->handle; c.gpr[4] = 1; c.lr = 0x28554; run(func_00401570, &c); unlock(&s_qlock);
+    lock(&s_qlock); c.gpr[3] = s->handle; c.gpr[4] = 1; c.lr = PGM(0x28554); run(func_00401570, &c); unlock(&s_qlock);
     t_h = nullptr; g_active_ctx = act; _mm_setcsr(csr); h->jobs++; h->ticks += __rdtsc() - t0;
 }
 
@@ -159,8 +160,8 @@ static DWORD WINAPI helper_main(LPVOID p)
 }
 static void methods(void)
 {
-    ppu_register_function(0x3FF4E8, al_alloc); ppu_register_function(0x3FFC10, al_resize); ppu_register_function(0x3FED18, al_free);
-    ppu_register_function(0x4FCC00, al_size); ppu_register_function(0x4FCC08, al_grow);
+    ppu_register_function(PGM(0x3FF4E8), al_alloc); ppu_register_function(PGM(0x3FFC10), al_resize); ppu_register_function(PGM(0x3FED18), al_free);
+    ppu_register_function(PGM(0x4FCC00), al_size); ppu_register_function(PGM(0x4FCC08), al_grow);
 }
 static void start(int n)
 {
@@ -227,7 +228,7 @@ static void chr_task(ppu_context* ctx)
 }
 static void chr_frame()
 {
-    static int on = -1; if (on < 0) { on = getenv("CHR_STATS") != nullptr; if (on) ppu_register_function(0x4BBFA8, chr_task); } if (!on) return;
+    static int on = -1; if (on < 0) { on = getenv("CHR_STATS") != nullptr; if (on) ppu_register_function(PGM(0x4BBFA8), chr_task); } if (!on) return;
     s_ct.frames++; static ULONGLONG t; const ULONGLONG now = GetTickCount64(); if (now - t < 10000) return; t = now;
     fprintf(stderr, "[CHR] per frame: %.1f tasks over 3 us = %.0f kcycles, %.1f shorter ones = %.0f kcycles\n", (double)s_ct.nb / s_ct.frames, (double)s_ct.tb / s_ct.frames / 1e3, (double)s_ct.ns / s_ct.frames, (double)s_ct.ts / s_ct.frames / 1e3); memset(&s_ct, 0, sizeof s_ct);
 }

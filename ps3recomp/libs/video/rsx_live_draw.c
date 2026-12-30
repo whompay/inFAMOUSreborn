@@ -19,6 +19,7 @@
  * psdevwiki; RPCS3 as a read-only fact oracle only.
  */
 
+#include "ps3emu/region_addr.h"
 #include "rsx_live_draw.h"
 #include "ps3emu/yz_runtime_config.h"
 #include "ps3emu/yz_frontier_trace.h"
@@ -9318,7 +9319,7 @@ void rsx_live_draw_present(u32 buffer_id)
                  * and highest. A live PC sweeps; a dead field does not. */
                 uint32_t lo = 0xFFFFFFFFu, hi = 0, prev = 0, chg = 0;
                 for (int k = 0; k < 20000; k++) {
-                    uint32_t v = vm_read32(0x76C080u + 0x108u);
+                    uint32_t v = vm_read32(PGM(0x76C080u) + 0x108u);
                     if (v < lo) lo = v;
                     if (v > hi) hi = v;
                     if (k && v != prev) chg++;
@@ -9367,12 +9368,12 @@ void rsx_live_draw_present(u32 buffer_id)
                                 " done[%06X %06X %06X %06X]\n",
 
                         lo, chg,
-                        vm_read32(0x76C080u + 0x110u),
-                        vm_read32(0x76C080u + 0x124u),
-                        vm_read32(0x76C080u + 0x114u),
-                        (int32_t)vm_read32(0x76C080u + 0x120u),
-                        (int32_t)vm_read32(0x76C080u + 0x138u),
-                        vm_read32(0x76C080u + 0x540u),
+                        vm_read32(PGM(0x76C080u) + 0x110u),
+                        vm_read32(PGM(0x76C080u) + 0x124u),
+                        vm_read32(PGM(0x76C080u) + 0x114u),
+                        (int32_t)vm_read32(PGM(0x76C080u) + 0x120u),
+                        (int32_t)vm_read32(PGM(0x76C080u) + 0x138u),
+                        vm_read32(PGM(0x76C080u) + 0x540u),
                         roff, ls[0], ls[1], ls[2], ls[3],
                         cons[0], cons[1], cons[2], cons[3]);
                 /* Does PS1 VRAM actually have pixels in it?

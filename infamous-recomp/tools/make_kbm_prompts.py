@@ -90,6 +90,16 @@ def label(img, txt):
     dr.rounded_rectangle([x0, y0, x1, y1], radius=S*2, fill=face)
     put_text(dr, (x0 - S, y0 - S*0.5, x1 + S, y1 + S*0.5), txt, (255, 255, 255, 255), 0.95, wfrac=1.0)
     return np.array(big.resize((W, H), Image.LANCZOS))
+def disc_oids():
+    """European object id -> this disc's: the ids are the lines of the disc's cache/oid_manifest.txt, the names are the same"""
+    names = {112262: 'button_icon_triangle.psd', 104863: 'button_icon_circle.psd', 109235: 'button_icon_square.psd', 114719: 'button_icon_x.psd',
+             112638: 'button_triangle.tga', 105340: 'button_circle.tga', 109491: 'button_square.tga', 101272: 'button_x.tga',
+             105741: 'button_l1.psd', 109557: 'button_r1.psd', 111504: 'button_l2.psd'}
+    import os
+    if not os.environ.get('PORT_GAME_USRDIR'): return {o: o for o in names}
+    lines = [l.strip().lower() for l in open(os.path.join(os.environ['PORT_GAME_USRDIR'], 'cache', 'oid_manifest.txt'), encoding='latin1')]
+    return {o: lines.index(n) for o, n in names.items()}
+DISC = disc_oids()
 JOBS = [  # (oid, kind, text)
     (112262, round_button, 'E'), (104863, round_button, 'C'), (109235, round_button, 'F'), (114719, round_button, ' '),
     (112638, symbol, 'E'), (105340, symbol, 'C'), (109491, symbol, 'F'), (101272, symbol, ' '),
@@ -97,7 +107,7 @@ JOBS = [  # (oid, kind, text)
 ]
 out = b''; prev = []
 for oid, fn, t in JOBS:
-    w, h, raw = tex(oid)
+    w, h, raw = tex(DISC[oid])
     vis = dxt5_decode(raw, w, h)[::-1]                    # stored bottom-up
     new = fn(vis.copy(), t)
     enc = dxt5_encode(np.ascontiguousarray(new[::-1]))

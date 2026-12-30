@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only. 00114F60, one placed object handed to the draw lists, written by hand, same results bit for bit:
  * is it close enough and in view (its sphere or box against the view's tree of planes), then for each of its parts the materials to draw
  * (0014C6F0) and their place in the view's lists (000B0880: a hash table by material and mesh; blocks of 8 entries).
@@ -5,7 +6,7 @@
 void func_00114F60(ppu_context*); void func_0014C6F0(ppu_context*); void func_000B0880(ppu_context*); void func_00332570(ppu_context*); void func_00362410(ppu_context*);
 void func_00324160(ppu_context*); void func_0014C340(ppu_context*); void func_0014BD70(ppu_context*); void func_00337878(ppu_context*); void func_00337030(ppu_context*);
 extern "C" int car_v233_off(void);   /* car_v233.h: none of its options is on */
-namespace {
+PORT_LOCAL_NS {
 inline float sc_len(float d)   /* square root as the game takes it: an estimate and one step */
 {
     if (!(d > 1.17549435e-38f)) return 0.0f;
@@ -88,9 +89,9 @@ int sc_seen(ppu_context* c, uint32_t O, uint32_t V, float& d2, float& s, uint32_
 inline bool sc_add(ppu_context* c, uint32_t P, uint32_t k0, uint32_t k1, uint32_t k2, uint32_t k3, uint32_t val)
 {
     const uint32_t nb = rd32(P + 0x24), h = k0 ^ k1 ^ k2 ^ k3; if (!nb) return false;
-    uint32_t e = rd32(rd32(P + 0x28) + h % nb * 4); const __m128i key = _mm_setr_epi32((int)_byteswap_ulong(k0), (int)_byteswap_ulong(k1), (int)_byteswap_ulong(k2), (int)_byteswap_ulong(k3));
+    GroupHint& H = tr_group(P, h); uint32_t e = rd32(rd32(P + 0x28) + h % nb * 4); const __m128i key = _mm_setr_epi32((int)_byteswap_ulong(k0), (int)_byteswap_ulong(k1), (int)_byteswap_ulong(k2), (int)_byteswap_ulong(k3));
     for (;; e = rd32(e + 0x18)) { if (!e) return false; if (rd32(e) == h && _mm_movemask_epi8(_mm_cmpeq_epi32(_mm_loadu_si128((const __m128i*)(vm_base + e + 4)), key)) == 0xFFFF) break; }
-    const uint32_t g = rd32(e + 0x14); uint32_t b = rd32(g + 0x50), n = rd32(b + 4);
+    const uint32_t g = rd32(e + 0x14); if (H.g != g || H.e != e) H = { h, e, g, 0 }; uint32_t b = rd32(g + 0x50), n = rd32(b + 4);
     if ((int32_t)n > 7) {
         { JFrame f(c, 0xF0); c->gpr[3] = 0x40; c->gpr[4] = P + 0x34; func_00362410(c); drain(c); } const uint32_t x = (uint32_t)c->gpr[3];
         vm_write32(x + 0x30, 0); vm_write32(x + 4, 0); vm_write32(x, x + 0x10); vm_write32(rd32(g + 0x50) + 0x30, x); vm_write32(g + 0x50, x); b = x; n = 0;
@@ -101,8 +102,8 @@ struct ScDraw { ppu_context* c; uint32_t V, D; };
 inline void sc_emit(ScDraw& d, uint32_t part, uint32_t mat, uint32_t with)
 {
     ppu_context* const c = d.c; const uint32_t mesh = rd32(part + 0x10), put = rd32(rd32(rd32(d.V) + 0x54)); void (*slow)(ppu_context*) = nullptr;
-    if (put == 0x253A70 || put == 0x332570) {   /* how this view takes a draw */
-        if (put == 0x253A70 && rd32(mat + 0x324) != 0x1C) return;
+    if (put == PGM(0x253A70) || put == PGM(0x332570)) {   /* how this view takes a draw */
+        if (put == PGM(0x253A70) && rd32(mat + 0x324) != 0x1C) return;
         if (__builtin_expect(sc_add(c, d.V + 0x380, mesh, 0, mat, with, part), 1)) return;
         slow = func_00332570;   /* the group's first: made by the original */
     }
@@ -112,8 +113,8 @@ inline void sc_emit(ScDraw& d, uint32_t part, uint32_t mat, uint32_t with)
 /* what kind of thing the owner is: number +4 of its class. The class comes from a method that only returns one constant; the constant's place is in the method's own code */
 inline int32_t sc_kind(ppu_context* c, uint32_t o)
 {
-    static uint16_t off[64]; const uint32_t fn = rd32(rd32(rd32(o) + 8)), i = (fn - 0x397730) / 0x18; uint32_t cls;
-    if (i < 64 && i * 0x18 == fn - 0x397730) {
+    static uint16_t off[64]; const uint32_t fn = rd32(rd32(rd32(o) + 8)), i = (fn - PGM(0x397730)) / 0x18; uint32_t cls;
+    if (i < 64 && i * 0x18 == fn - PGM(0x397730)) {
         if (!off[i] && rd32(fn) == 0xFBC1FFF0 && rd32(fn + 4) == 0x83C28620 && (rd32(fn + 8) >> 16) == 0x807E && rd32(fn + 12) == 0xEBC1FFF0 && rd32(fn + 16) == 0x4E800020) off[i] = (uint16_t)rd32(fn + 8);
         if (off[i]) { cls = rd32(rd32((uint32_t)c->gpr[2] - 0x79E0) + (int32_t)(int16_t)off[i]); return (int32_t)rd32(cls + 4); }
     }
@@ -147,7 +148,7 @@ void sc_part(ScDraw& d, uint32_t part)   /* 0014C6F0 */
     for (; i < end; i++) {
         const uint32_t b = dr8(set + i); if (b == 0xFF) continue;
         const uint32_t mat = rd32(rd32(M + 0x88) + b * 4), fn = rd32(rd32(rd32(mat) + 0xC)); uint32_t with = 0;   /* settings of the material's own, by distance */
-        if (fn == 0x3DE00 || (fn == 0x324160 && rd32(mat + 0x328) != 4)) with = 0;
+        if (fn == PGM(0x3DE00) || (fn == PGM(0x324160) && rd32(mat + 0x328) != 4)) with = 0;
         else { { JFrame f(c, 0xD0); c->gpr[3] = mat; c->gpr[4] = part; jvcall(c, mat, 0xC); } with = (uint32_t)c->gpr[3]; }
         sc_emit(d, part, mat, with ? with : d.D);
     }
@@ -168,7 +169,8 @@ static void n_114F60(ppu_context* ctx)
     float d2, s; uint32_t T; const int seen = sc_seen(ctx, O, V, d2, s, T); if (!seen) { ctx->gpr[3] = 0; return; }
     const int32_t n = (int32_t)rd32(O + (dr8(O + 0x96) ? 0xC : 0x24)); uint64_t any = 0; ScDraw d = { ctx, V, D };
     for (int32_t i = 0; i < n; i++) {
-        const uint32_t e = rd32(O + 0x20) + (uint32_t)i * 32; if (dr8(e) & 0x40) continue;
+        const uint32_t e = rd32(O + 0x20) + (uint32_t)i * 32; if (i + 2 < n) tr_pre(rd32(e + 0x50)); if (i + 1 < n && !(dr8(e + 0x20) & 0x40)) { const uint32_t p = rd32(e + 0x30); tr_pre(rd32(p + 0xC)); tr_pre(rd32(p + 0x10)); }
+        if (dr8(e) & 0x40) continue;
         const uint32_t part = rd32(e + 0x10), q = rd32(part + 0xC); if (!(dr16(q + 6) & rd32(V + 0x284) & 7)) continue;
         if (seen == 2 && !dr8(rd32(part + 4) + 0x99) && !sc_range(T, dr8(q + 0xC), dr8(q + 0xD), s, d2)) continue;
         any = 1;

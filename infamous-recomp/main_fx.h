@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only. The setup of particle systems and small drawn effects, written by hand, same results bit for bit.
  * 002CF5C8: one job for the SPUs: checks its {size, address, flags} list, writes the list of input pieces, the job's commands and its parameter block, and puts it in the queue.
  * 002235C0: the particle job of one block of sparks (the original collects its list in a shared scratch heap behind a lock; here it is on our own stack).
@@ -6,7 +7,7 @@
 void func_002CF5C8(ppu_context*); void func_002235C0(ppu_context*); void func_00222D30(ppu_context*); void func_002601F8(ppu_context*); void func_00362480(ppu_context*); void func_0055C74C(ppu_context*);
 void func_00387640(ppu_context*); void func_00220308(ppu_context*); void func_003576C8(ppu_context*); void func_0021C6F8(ppu_context*); void func_004AD270(ppu_context*); void func_002208E0(ppu_context*);
 extern "C" unsigned char g_v243a_stflag[];
-namespace {
+PORT_LOCAL_NS {
 /* a run of guest memory from ours: whole lines at once where nobody watches the line, else in the usual steps */
 inline void fx_put(uint32_t ea, const void* src, uint32_t n)
 {
@@ -31,7 +32,7 @@ uint32_t fx_alloc(ppu_context* c, uint32_t heap, uint32_t size, uint32_t align)
 {
     if (!size) return 0;
     const uint32_t vt = rd32(heap);
-    if (rd32(rd32(vt)) == 0x361A30 && rd32(rd32(vt + 0xC)) == 0x362680) {
+    if (rd32(rd32(vt)) == PGM(0x361A30) && rd32(rd32(vt + 0xC)) == PGM(0x362680)) {
         const uint32_t i = rd32(heap + 0x1C);
         if ((int32_t)rd32(heap + 0x10) > (int32_t)i) { const uint32_t p = rd32(heap + 0xC) + i * 12, at = (rd32(p + 8) + align - 1) & (0u - align); if (rd32(p + 4) >= at + size) { vm_write32(p + 8, at + size); return at; } }
     }
@@ -77,7 +78,7 @@ bool fx_job(ppu_context* c, uint32_t out, uint32_t D, uint32_t kind, const FxEnt
     std::atomic_thread_fence(std::memory_order_acq_rel);
     const uint32_t num = rd32(q + 0x28); vm_write32(q + 0x28, num + 1); vm_write64(rd32(q + 0x20) + num * 8, (uint64_t)((at - J) & 0xFFF) << 48 | 1ull << 32 | J);
     std::atomic_thread_fence(std::memory_order_acq_rel);
-    if (after == -1) { JFrame f(c, 0x70); c->gpr[5] = rd32(D + 0xC); c->gpr[3] = rd32(q + 4); c->gpr[4] = rd32(q + 8); func_0055C74C(c); drain(c); c->gpr[2] = 0x0078BFC0ULL; }
+    if (after == -1) { JFrame f(c, 0x70); c->gpr[5] = rd32(D + 0xC); c->gpr[3] = rd32(q + 4); c->gpr[4] = rd32(q + 8); func_0055C74C(c); drain(c); c->gpr[2] = PGM(0x0078BFC0ULL); }
     vm_write16(out, (uint16_t)(num + 1)); vm_write32(out + 4, q); vm_write32(out + 8, rd32(D + 0x5C)); return true;
 }
 /* the particle job: V the effect's shapes, n the block of sparks, look = extra shape or 0, col = colour table or 0 with ca, cb its two parts, old = chain of lists to read, in / buf: last frame's and the new vertices */
@@ -178,7 +179,7 @@ static void n_2601F8(ppu_context* c)
 void func_0021FB90(ppu_context*); void func_0021F4B8(ppu_context*); void func_002223C8(ppu_context*); void func_0021EB68(ppu_context*); void func_0021E880(ppu_context*); void func_0021AE98(ppu_context*); void func_002881D0(ppu_context*);
 void func_0018A058(ppu_context*); void func_00219C78(ppu_context*); void func_00219D48(ppu_context*); void func_00219568(ppu_context*); void func_0021C110(ppu_context*); void func_003876A8(ppu_context*); void func_00444AF8(ppu_context*);
 void func_00220838(ppu_context*); void func_0037DC80(ppu_context*); void func_00452AB0(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline float fmad(float a, float b, float c) { return (float)((double)a * b + c); }
 inline void fx_unit(V* m) { for (int i = 0; i < 4; i++) m[i] = _mm_castsi128_ps(_mm_setr_epi32(i == 0 ? 0x3F800000 : 0, i == 1 ? 0x3F800000 : 0, i == 2 ? 0x3F800000 : 0, i == 3 ? 0x3F800000 : 0)); }
 void fx_part(ppu_context* c, uint32_t obj, uint32_t part, V* m)   /* placement of a part of an object */
@@ -294,7 +295,7 @@ static void n_21FB90(ppu_context* c)
 }
 /* ---- bolts and ribbons. 0022CED8: an end of one {point, direction, scale, thing, spot, part}: where it is and where it points. 0022E680: the job of one. 0022D2D0: all of one effect. */
 void func_0022CED8(ppu_context*); void func_0022E680(ppu_context*); void func_0022D2D0(ppu_context*); void func_0008AFF8(ppu_context*); void func_003814A0(ppu_context*); void func_0022C0D8(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline void fx_xyz(uint32_t ea, V v) { alignas(16) __m128i t; _mm_store_si128(&t, _mm_shuffle_epi8(_mm_castps_si128(v), bsw())); fx_put(ea, &t, 12); }
 void fx_end(ppu_context* c, uint32_t L, V& at, V& way)
 {

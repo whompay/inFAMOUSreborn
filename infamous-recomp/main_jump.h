@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only. The jump assist, written by hand, same results bit for bit. While Cole is in the air the game looks for the edge he will land on:
  * for every edge near his path 00389200 looks for the best place along that edge, and each place tried is scored by 001C0C00 -> 001B7070.
  * Here: 001C1D18 (where a place on an edge is at a time), 001C1EF8 (how fast it moves), 001C46C8 (a place some way further along the edge),
@@ -5,7 +6,7 @@
  * An edge {object, edge list, number}; a place {along, ?, ?, angle}. Edge kinds: 0 a point, 1 a line of points, 2 a curve (its points by the original). */
 void func_001C1D18(ppu_context*); void func_001C1EF8(ppu_context*); void func_001C46C8(ppu_context*); void func_001C66B8(ppu_context*); void func_00284008(ppu_context*); void func_00286658(ppu_context*);
 void func_00353A80(ppu_context*); void func_00389200(ppu_context*); void func_001C0C00(ppu_context*); void func_001B7070(ppu_context*); void func_001C1990(ppu_context*); void func_0037CA98(ppu_context*); void func_00388588(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 using V = __m128;
 inline V jspl(V v, int i) { return i == 0 ? _mm_shuffle_ps(v, v, 0) : i == 1 ? _mm_shuffle_ps(v, v, 0x55) : i == 2 ? _mm_shuffle_ps(v, v, 0xAA) : _mm_shuffle_ps(v, v, 0xFF); }
 inline V jmad(V a, V b, V c) { return _mm_add_ps(_mm_mul_ps(a, b), c); }
@@ -26,7 +27,7 @@ inline float jrec(float l) { const float r = 1.0f / l; return (1.0f - r * l) * r
 inline float jlen(float l) { const float x = jrsq(l) * l + 0.0f; return l > 1.17549435e-38f ? x : 0.0f; }
 inline int32_t jtrunc(float f) { return f != f ? INT32_MIN : f >= 2147483647.0f ? INT32_MAX : f <= -2147483648.0f ? INT32_MIN : (int32_t)f; }
 struct JFrame { ppu_context* c; uint64_t sp; uint32_t b; JFrame(ppu_context* x, uint32_t n) : c(x), sp(x->gpr[1]) { b = (uint32_t)sp - n; vm_write64(b, sp); c->gpr[1] = sp - n; } ~JFrame() { c->gpr[1] = sp; } };
-inline void jvcall(ppu_context* c, uint32_t obj, uint32_t slot) { const uint32_t d = rd32(rd32(obj) + slot); c->ctr = rd32(d); c->gpr[2] = rd32(d + 4); ps3_indirect_call(c); drain(c); c->gpr[2] = 0x0078BFC0ULL; }
+inline void jvcall(ppu_context* c, uint32_t obj, uint32_t slot) { const uint32_t d = rd32(rd32(obj) + slot); c->ctr = rd32(d); c->gpr[2] = rd32(d + 4); ps3_indirect_call(c); drain(c); c->gpr[2] = PGM(0x0078BFC0ULL); }
 struct JP { uint32_t w[4]; float f(int i) const { return jfb(w[i]); } };   /* a place on an edge */
 inline JP jp_rd(uint32_t a) { return { { rd32(a), rd32(a + 4), rd32(a + 8), rd32(a + 12) } }; }
 inline void jp_wr(uint32_t a, const JP& p) { for (int i = 0; i < 4; i++) vm_write32(a + 4 * i, p.w[i]); }
@@ -131,7 +132,7 @@ void jframe(ppu_context* c, V* out, const JE& e, const JE& f, uint32_t pl, uint3
         V tmp[4] = { x, _mm_setr_ps(0, 1, 0, 0), up, z }; const V* m = tmp; if (e.obj) m = jplace(c, e.obj, t, f.k, tmp);
         x = jturn(up, jxyz(jflat(jdir(m, jxyz(ldg(f.def))))), p.f(3));
     } else if (how) {
-        const uint32_t K = rd32(rd32(0x0078BFC0 - 0x7D00) - 0x8000); const JP a = jstep(c, f, p, rdf(K + 0x78)), b = jstep(c, f, p, rdf(K + 0x7C)); const V pa = jpos(c, e, a, t), pb = jpos(c, e, b, t); V d = _mm_sub_ps(pb, pa);
+        const uint32_t K = rd32(rd32(PGM(0x0078BFC0) - 0x7D00) - 0x8000); const JP a = jstep(c, f, p, rdf(K + 0x78)), b = jstep(c, f, p, rdf(K + 0x7C)); const V pa = jpos(c, e, a, t), pb = jpos(c, e, b, t); V d = _mm_sub_ps(pb, pa);
         if (how == 4) {   /* up is along the rail, forward the side the rail allows */
             const uint32_t h = jflag(c, e.at, f, pl, kind); float l = jlen2(d); if (l > 1e-30f) up = jxyz(jmad(d, _mm_set1_ps(jrsq(l)), z));
             V tmp[4] = { x, _mm_setr_ps(0, 1, 0, 0), _mm_setr_ps(0, 0, 1, 0), z }; const V* m = tmp; if (e.obj) m = jplace(c, e.obj, t, f.k, tmp);
@@ -151,7 +152,7 @@ static void n_1C66B8(ppu_context* c)
     const uint64_t out = c->gpr[3]; V m[4]; jframe(c, m, e, f, (uint32_t)c->gpr[5], kind, (float)c->fpr[1]); for (int i = 0; i < 4; i++) stg((uint32_t)out + 16 * i, m[i]); c->gpr[3] = out;
 }
 /* ---- the search along one edge */
-namespace {
+PORT_LOCAL_NS {
 inline uint32_t jslot0(uint32_t obj) { return rd32(rd32(rd32(obj))); }
 inline int jcmp(int n, uint32_t a, uint32_t b) { for (int i = 0; i < n; i++) { const float x = rdf(a + 4 * i), y = rdf(b + 4 * i); if (x < y) return -1; if (x > y) return 1; } return 0; }   /* 00387AD0 */
 }
@@ -159,7 +160,7 @@ inline int jcmp(int n, uint32_t a, uint32_t b) { for (int i = 0; i < n; i++) { c
  * score[0] too low, [1] side speed, [2] too far, [3] too late, [4] the rest, [5] the edge does not allow it here. */
 void func_001BFA78(ppu_context*); void func_001C39D8(ppu_context*); void func_001C31E8(ppu_context*); void func_001C3CC0(ppu_context*); void func_001B5D80(ppu_context*);
 void func_003840B0(ppu_context*); void func_003885C0(ppu_context*); void func_00444650(ppu_context*); void func_004454A8(ppu_context*); void func_00445D90(ppu_context*); void func_00444270(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 inline float jcallf(ppu_context* c, void (*fn)(ppu_context*), float a, float b) { JFrame f(c, 0x80); c->fpr[1] = a; c->fpr[2] = b; fn(c); drain(c); return (float)c->fpr[1]; }
 inline bool jfin(float x) { return (jbf(x) & 0x7F800000) != 0x7F800000; }
 inline bool jexp1(float x, int add, float& out)   /* 00445838: e^x * 2^add; false: the rare cases */
@@ -233,7 +234,7 @@ inline uint32_t jflags(const JE& f, float at, int32_t& n)
 }
 uint32_t jflag(ppu_context* c, uint32_t ed, const JE& f, uint32_t pl, uint32_t kind)   /* 001C3CC0 */
 {
-    if (kind & 1) return rd32(rd32(0x0078BFC0 - 0x7D04) - 0x7F34);
+    if (kind & 1) return rd32(rd32(PGM(0x0078BFC0) - 0x7D04) - 0x7F34);
     int32_t n; const uint32_t p = jflags(f, rdf(pl), n); for (int32_t i = 0; i < n; i++) if (rd32(p + (uint32_t)i * 0x2C) & kind) return p + (uint32_t)i * 0x2C;
     JFrame g(c, 0x80); c->gpr[3] = ed; c->gpr[4] = pl; c->gpr[5] = kind; func_001C3CC0(c); drain(c); return (uint32_t)c->gpr[3];
 }
@@ -272,7 +273,7 @@ bool jhands(ppu_context* c, uint32_t a, uint32_t kind, JPt* P)   /* 001B5D80; th
 V jmid(uint32_t kind)   /* 001CB630 */
 {
     uint32_t o; switch (kind) { case 0x80: case 0x4000: case 0x10: case 2: o = 0xA8; break; case 0x100: o = 0x98; break; case 4: o = 0x88; break; case 0x2000: o = 0xB8; break; case 0x8000: o = 0xC8; break; default: return _mm_setzero_ps(); }
-    return jld3(rd32(rd32(0x0078BFC0 - 0x7D00) - 0x8000) + o);
+    return jld3(rd32(rd32(PGM(0x0078BFC0) - 0x7D00) - 0x8000) + o);
 }
 inline float jmaxd(V a, V b) { const V d = _mm_and_ps(_mm_sub_ps(a, b), _mm_castsi128_ps(_mm_set1_epi32(0x7FFFFFFF))); return jmaxf(jmaxf(j0(d), j1(d)), j2(d)); }
 bool jscore(ppu_context* c, uint32_t a, uint32_t ed, uint32_t pl, uint32_t kind, uint32_t sel, uint32_t score, uint32_t res)   /* false: not done, for the original */
@@ -299,7 +300,7 @@ bool jscore(ppu_context* c, uint32_t a, uint32_t ed, uint32_t pl, uint32_t kind,
         if (0.0f > hi) { if (!(-slack < hi)) { wf(score, 1.0f - hi); return true; } const float d = 0.0f - hi; off = _mm_setr_ps(0, 0, d, d); if (j2(p0) > j2(p1)) { p0 = _mm_add_ps(p0, off); q0 = _mm_add_ps(q0, off); } else { p1 = _mm_add_ps(p1, off); q1 = _mm_add_ps(q1, off); } }
         if (0.0f > lo) { const float h = j2(q0), k = jrec(h - j2(q1)) * h + 0.0f; JPt& w = P[0.0f > h ? 0 : 1]; w.p = jzz(jmad(_mm_sub_ps(p1, p0), _mm_set1_ps(k), p0)); w.w = k; }
     }
-    float R[2][2]; const int nr = jranges(c, ed, f, gp, kind, R); bool two = n == 2; const uint32_t K = rd32(rd32(0x0078BFC0 - 0x7D0C) - 0x7F80);
+    float R[2][2]; const int nr = jranges(c, ed, f, gp, kind, R); bool two = n == 2; const uint32_t K = rd32(rd32(PGM(0x0078BFC0) - 0x7D0C) - 0x7F80);
     const uint32_t lim = rd32(jflag(c, ed, f, pl, kind) + 0x10) & 0x600; const float L0 = lim == 0x200 ? rdf(K + 0x30) : lim == 0x400 ? rdf(K + 0x20) : 100.0f, L1 = lim == 0x200 ? rdf(K + 0x34) : lim == 0x400 ? rdf(K + 0x24) : 100.0f, L2 = lim == 0x200 ? rdf(K + 0x38) : lim == 0x400 ? rdf(K + 0x28) : 0.0f;
     const float drag = rdf(a + 0x80), run = rdf(a + 0x84); const V endA = ldg(a + 0x60), endB = ldg(a + 0x70), axis = _mm_setr_ps(0, 0, 1, 0);
     V M[4]; float base = 0, last = 0; bool have = false; JEx x = {}; float turn = 0;
@@ -327,7 +328,7 @@ bool jscore(ppu_context* c, uint32_t a, uint32_t ed, uint32_t pl, uint32_t kind,
     const JPt& l = P[n - 1]; auto miss = [&](V q, float r) { const V d = _mm_sub_ps(q, l.at); const float g = jlen((j0(d) * j0(d) + 0.0f) + (j1(d) * j1(d) + 0.0f)); return (g - r) - slack; };
     float v = miss(l.b, l.lb); if (v > 0.0f) { wf(score + 4, v + 1.0f); return true; }
     v = miss(l.a, l.la); if (v > 0.0f) { wf(score + 8, v + 1.0f); return true; }
-    const uint32_t when = (uint32_t)jtrunc(madd1(l.t, 1440.0f, 0.5f)) + rd32(rd32(rd32(0x0078BFC0 - 0x7D0C) - 0x7F90) + 4); const float late = (float)(int32_t)((uint32_t)until - when) * jfb(0x3A360B61);
+    const uint32_t when = (uint32_t)jtrunc(madd1(l.t, 1440.0f, 0.5f)) + rd32(rd32(rd32(PGM(0x0078BFC0) - 0x7D0C) - 0x7F90) + 4); const float late = (float)(int32_t)((uint32_t)until - when) * jfb(0x3A360B61);
     if (late > 0.0f) { wf(score + 0xC, late + 1.0f); return true; }
     if (kind == 0x2000) v = madd1(fabsf((float)(int32_t)(when - rd32(a + 0xBC)) * jfb(0x3A360B61)), 500.0f, v);
     wf(score + 0x10, v); if (!res) return true;
@@ -355,7 +356,7 @@ static void n_1C0C00(ppu_context* c) { jtry(c, (uint32_t)c->gpr[3], (float)c->fp
 static void n_389200(ppu_context* c)   /* three places first, outwards while it gets better, then closing in by the golden section */
 {
     const uint32_t s = (uint32_t)c->gpr[3], out = (uint32_t)c->gpr[7], outs = (uint32_t)c->gpr[8]; const int n = (int)c->gpr[4];
-    if (jslot0(s) != 0x1C0DA8 || n != 6) { func_00389200(c); drain(c); return; }
+    if (jslot0(s) != PGM(0x1C0DA8) || n != 6) { func_00389200(c); drain(c); return; }
     const JScope scope; JFrame fr(c, 0x100); uint32_t lo = fr.b + 0x70, mid = fr.b + 0x90, hi = fr.b + 0xB0, t = fr.b + 0xD0; const float G = 1.61803401f, S = 0.381969988f;
     auto go = [&](float x, uint32_t to) { jtry(c, s, x, to, 0); };
     const float step = (float)c->fpr[2]; float x = (float)c->fpr[1], a = step, b = step;   /* a, b: how far the neighbours are */
@@ -372,12 +373,12 @@ static void n_389200(ppu_context* c)   /* three places first, outwards while it 
 /* ---- 001C5E30: all edges near a box. r3 the list of objects with edges, r4 the box, v2 a time (an object may move that long), r7 the result {array, count, ?, room}: {object, edges, taken flag} each.
  * An object's edges are split in parts {place, end, low corner, high corner}, 0x20 bytes each, every part and every edge with its own box. */
 void func_001C5E30(ppu_context*); void func_00355280(ppu_context*); void func_0037CC78(ppu_context*);
-namespace {
-inline bool jown(uint32_t body) { return rd32(rd32(rd32(body) + 0x50)) == 0x286658; }
+PORT_LOCAL_NS {
+inline bool jown(uint32_t body) { return rd32(rd32(rd32(body) + 0x50)) == PGM(0x286658); }
 inline bool jstill(uint32_t on, uint32_t part)   /* 00286658 gives nothing for this part: the whole object without a mover, or a joint without two poses at different times */
 {
     if (!jown(on)) return false; if (part == 0xFFFFFFFFu) return !rd32(on + 0xF4) && !rd32(on + 0x1C);
-    const uint32_t n = rd32(on + 0x188), was = on + 0x190 + (1 - n) * 96, now = on + 0x190 + n * 96, K = rd32(0x0078BFC0 - 0x7C0C); if (rd32(was + 0x40) == 0xFFFFFFFFu) return true;
+    const uint32_t n = rd32(on + 0x188), was = on + 0x190 + (1 - n) * 96, now = on + 0x190 + n * 96, K = rd32(PGM(0x0078BFC0) - 0x7C0C); if (rd32(was + 0x40) == 0xFFFFFFFFu) return true;
     return (float)(int32_t)(rd32(now + 0x44) - rd32(was + 0x44)) * rdf(K - 0x7F40) < rdf(K - 0x7F38);
 }
 V jmove(ppu_context* c, uint32_t body)   /* 00355280: how fast the object moves; nothing that moves it and nothing it hangs on = 0 */
@@ -402,7 +403,7 @@ inline JBox jlocal(const JBox& b, uint32_t m, V one)   /* the box as seen from a
 }
 static void n_1C5E30(ppu_context* c)
 {
-    const uint32_t head = (uint32_t)c->gpr[3], box = (uint32_t)c->gpr[4], out = (uint32_t)c->gpr[7], T = rd32(0x0078BFC0 - 0x7D04); const V z = _mm_setzero_ps(), back = _mm_sub_ps(z, ldv(&c->vr[2])), one = ldg(rd32(T - 0x7EE4)); JFrame f(c, 0x100);
+    const uint32_t head = (uint32_t)c->gpr[3], box = (uint32_t)c->gpr[4], out = (uint32_t)c->gpr[7], T = rd32(PGM(0x0078BFC0) - 0x7D04); const V z = _mm_setzero_ps(), back = _mm_sub_ps(z, ldv(&c->vr[2])), one = ldg(rd32(T - 0x7EE4)); JFrame f(c, 0x100);
     vm_write32(out + 0xC, 0x100); { const uint32_t heap = rd32(T - 0x7F00); vm_write32(f.b + 0x70, 0xC00); vm_write32(f.b + 0x74, 0x10); c->gpr[3] = heap; c->gpr[4] = f.b + 0x70; jvcall(c, heap, 0); vm_write32(out, (uint32_t)c->gpr[3]); }
     const V blo = ldg(box), bhi = ldg(box + 0x10);
     for (uint32_t nd = rd32(head); nd; nd = rd32(nd + 0x14)) {

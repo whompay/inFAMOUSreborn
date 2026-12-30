@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_char2.h only. People and cars that are OUT OF VIEW get a new pose 30 times a second instead of every frame (the idea comes from SamiEnazi/infamous2-port,
  * inf2_worldclock.c; done differently here). Everything still MOVES in every frame by the game's own step: contacts are solved with the frame's length, so a body that moved by a longer
  * one would be pushed too far. So no clock is changed. In a frame without a new pose the joints are moved along with the body (func_00284BC8, the game's own way for one without an
@@ -9,6 +10,9 @@ struct FarE { uint32_t key, shape, now, next, ran, sized; float reach; bool wait
 FarE s_far[1u << 13]; uint32_t s_fnow; float s_flen; V s_fcam[4]; uint32_t s_fcole;
 struct { uint64_t frames, leads, hid, pose[2], late; } s_fst;   /* [1] = left out */
 inline uint32_t far_lead(uint32_t o) { for (int i = 0; i < 8; i++) { const uint32_t p = rd32(o + 0x1C); if (!p) break; o = p; } return o; }
+/* The minimap (and whatever else of the HUD has a pose) is an object too, but its place is one on the screen, +-640 by +-360: held against the camera it was in or out of view by
+ * chance, and the map turned 30 times a second. In the city that is a spot of 30 x 20 m round the origin; what stands there just gets every pose. */
+inline bool far_hud(uint32_t o) { return fabsf(rdf(o + 0xE0)) < 1500.f && fabsf(rdf(o + 0xE4)) < 1000.f; }
 /* wide, high: half the picture's width and height at 1 m; room: how far outside its edge still counts as in view */
 inline bool far_seen(uint32_t o, float wide, float high, float room, float close)
 {
@@ -39,7 +43,7 @@ bool far_ask(uint32_t lead)   /* true = not in this frame; the same answer for a
     if (!e) return false; if (e->key == lead && e->now == now) return e->wait;
     const uint32_t shape = rd32(lead + 0x14); const bool fresh = e->key != lead || e->shape != shape || now - e->ran > 200 || now - e->now > 100;   /* new, changed, or not seen for a while */
     if (fresh) { e->key = lead; e->shape = shape; e->next = now + h % kFarStep; e->sized = now - 9999; }
-    e->now = now; e->hid = lead != s_fcole && !far_seen(lead, 0.9f, 0.52f, 650.f, 1500.f);
+    e->now = now; e->hid = lead != s_fcole && !far_hud(lead) && !far_seen(lead, 0.9f, 0.52f, 650.f, 1500.f);
     if (e->hid) { if (now - e->sized > 360) { e->reach = far_reach(lead); e->sized = now; } if (e->reach > 150.f) e->hid = !far_seen(lead, 0.9f, 0.52f, 500.f + 1.3f * e->reach, 1500.f + e->reach); }   /* a quarter of a second */
     s_fst.leads++; s_fst.hid += e->hid;
     e->wait = !fresh && e->hid && s_flen > 0 && (int32_t)(now + (uint32_t)(int32_t)(s_flen * 720.f) - e->next) < 0;
@@ -53,7 +57,7 @@ void c_joints(uint32_t o)
 {
     const uint32_t stamp = rd32(o + 0xF0); if (rd32(o + 0x250) == stamp) return;
     const uint32_t n = rd32(o + 0xFC); wk_w32(o + 0x250, stamp); if ((int32_t)n <= 1) return;
-    const uint32_t J = rd32(o + 0xF8); const float one = rdf(rd32(rd32(0x0078BFC0u - 0x7C0C) - 0x7F54)); Mat m; for (uint32_t i = 0; i < 3; i++) m.r[i] = jxyz(ldg(J + 16 * i)); m.r[3] = _mm_setzero_ps();
+    const uint32_t J = rd32(o + 0xF8); const float one = rdf(rd32(rd32(PGM(0x0078BFC0u) - 0x7C0C) - 0x7F54)); Mat m; for (uint32_t i = 0; i < 3; i++) m.r[i] = jxyz(ldg(J + 16 * i)); m.r[3] = _mm_setzero_ps();
     const Mat v = mat_inv(m, _mm_set1_ps(one)); const V off = _mm_sub_ps(_mm_setzero_ps(), ldg(J + 0x30)); V N[4], R[4]; for (uint32_t i = 0; i < 4; i++) { N[i] = ldg(o + 0xB0 + 16 * i); }
     for (int i = 0; i < 3; i++) R[i] = jdir(N, v.r[i]); R[3] = jpoint(N, v.r[3]); for (uint32_t i = 0; i < 4; i++) c_stv(J + 16 * i, N[i]);
     const __m256 r0 = _mm256_set_m128(R[0], R[0]), r1 = _mm256_set_m128(R[1], R[1]), r2 = _mm256_set_m128(R[2], R[2]), z = _mm256_setzero_ps(), t = _mm256_set_m128(R[3], _mm_setzero_ps()), d = _mm256_set_m128(off, _mm_setzero_ps());
@@ -63,4 +67,4 @@ void c_joints(uint32_t o)
         const __m256 x = turn(a), y = turn(b); c_stv(e, _mm256_castps256_ps128(x)); c_stv(e + 0x10, _mm256_extractf128_ps(x, 1)); c_stv(e + 0x20, _mm256_castps256_ps128(y)); c_stv(e + 0x30, _mm256_extractf128_ps(_mm256_add_ps(y, t), 1));
     }
 }
-inline void c_follow(ppu_context* c, uint32_t o) { if (c_fn(o, 0xEC) == 0x284BC8) c_joints(o); else c_vcall(c, o, 0xEC); }
+inline void c_follow(ppu_context* c, uint32_t o) { if (c_fn(o, 0xEC) == PGM(0x284BC8)) c_joints(o); else c_vcall(c, o, 0xEC); }

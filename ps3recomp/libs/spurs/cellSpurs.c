@@ -9,6 +9,7 @@
  * callbacks, those can be invoked through the task submission path.
  */
 
+#include "ps3emu/region_addr.h"
 #include "../../include/ps3emu/ps3_lab.h"   /* LIVE_AB */
 #include "../video/rsx_getenv_cache.h"   /* cached getenv(): SPU hot paths called getenv per PM run (2026-10-04) */
 #include "cellSpurs.h"
@@ -2477,6 +2478,7 @@ static u32 spurs_hot_wids(void)
         fprintf(stderr, "[spurs-kern] v147 hot poll (ABX 0x800): SPURS_HOT_WIDS mask 0x%04X, SPURS_HOT_POLL_US=%s\n", m,
                 getenv("SPURS_HOT_POLL_US") ? getenv("SPURS_HOT_POLL_US") : "40");
     }
+    if (__builtin_expect(g_lab_hot != 0, 0)) return (u32)(g_lab_hot - 1);   /* LIVE_AB hot:<mask> */
     return m;
 }
 /* v241A V241A_HOTX_WIDS=<wid,...> (default empty = old): extra workloads that get the v147 hot-lane mode + spin poll
@@ -3394,9 +3396,9 @@ static volatile long s_kick_woke = 0, s_kick_calls = 0;
 /* v221A: wids each registered kernel thread dispatched in its last pass that had any (written by that thread only,
  * and only when it changes); ps3_spurs_kick_wid wakes just the owners of one workload. */
 static volatile u32 s_kick_own[SPURS_KICK_MAX];
-static volatile long s_kt_calls, s_kt_woke, s_kt_fallback, s_rcs_n[16], s_rcs_woke;
-static volatile long s_rcs_gen[16];   /* local: like s_rcs_n, never reset (the kernels' check before they sleep) */
-static inline long spurs_rcs_sum(u32 wids) { long n = 0; for (; wids; wids &= wids - 1) n += s_rcs_gen[__builtin_ctz(wids) & 15]; return n; }
+static volatile long s_kt_calls, s_kt_woke, s_kt_fallback, s_rcs_woke;
+static struct { volatile long n, gen; char pad[56]; } __attribute__((aligned(64))) s_rcs[16];   /* local: kicks of a workload since the last report, and since the start (the kernels' check before they sleep); a line for each workload (2026-12-29) */
+static inline long spurs_rcs_sum(u32 wids) { long n = 0; for (; wids; wids &= wids - 1) n += s_rcs[__builtin_ctz(wids) & 15].gen; return n; }
 static int spurs_kick_on(void)
 {
     static int on = -1;
@@ -4136,7 +4138,7 @@ static void jobov_report2(long fr)
  * C = the next render barrier (before the drain). */
 static void jo_views(int at)
 {
-    const u32 t = vm_read32(0x0078BFC0u - 0x7E98u); if (!t) return;
+    const u32 t = vm_read32(PGM(0x0078BFC0u) - 0x7E98u); if (!t) return;
     const u32 g = vm_read32(t - 0x7FA4u); if (!g) return;
     const u32 h = vm_read32(g + 0x10000u - 0x4834u);
     s_jo_vs[at][0]++; if (h) s_jo_vs[at][1]++;
@@ -4173,13 +4175,13 @@ static int dw_on(void); static void dw_wait(int end, u32 lr, int wid);   /* DRAI
 void ps3_taskwait_begin(void)
 {
     if (__builtin_expect(ps3_cntw_armed() || ps3_kmap_on(), 0) && g_active_ctx && g_active_ctx->thread_id == 1) { tw_ft_stack();
-        if (t_ft_lr[0] == 0x2CF004u && t_ft_lr[1] == 0xB2168u) ps3_cntw_phase(1); else if (t_ft_lr[0] == 0x116568u) ps3_cntw_phase(2); else if (t_ft_lr[0] == 0x192F4Cu) ps3_cntw_phase(4); }
-    if (__builtin_expect(dw_on(), 0) && g_active_ctx && g_active_ctx->thread_id == 1) { tw_ft_stack(); dw_wait(0, t_ft_lr[0] == 0x2CF004u && t_ft_lr[1] != 0xB2168u ? 1u : t_ft_lr[0], tw_wid_of_wait()); }
+        if (t_ft_lr[0] == PGM(0x2CF004u) && t_ft_lr[1] == PGM(0xB2168u)) ps3_cntw_phase(1); else if (t_ft_lr[0] == PGM(0x116568u)) ps3_cntw_phase(2); else if (t_ft_lr[0] == PGM(0x192F4Cu)) ps3_cntw_phase(4); }
+    if (__builtin_expect(dw_on(), 0) && g_active_ctx && g_active_ctx->thread_id == 1) { tw_ft_stack(); dw_wait(0, t_ft_lr[0] == PGM(0x2CF004u) && t_ft_lr[1] != PGM(0xB2168u) ? 1u : t_ft_lr[0], tw_wid_of_wait()); }
     if (PS3_FT_ON()) { t_ft_tw0 = ps3_ft_now(); t_ft_tww = tw_wid_of_wait(); if (t_ft_tww < 0 || t_ft_tww > 16) t_ft_tww = 16; tw_ft_stack(); } else t_ft_tw0 = 0;
     if (__builtin_expect(s_jobov != 0, 0) && jobov_on() && g_active_ctx && g_active_ctx->thread_id == 1) {   /* local JOBOV */
         t_jobov_lr = tw_lr1();
-        if (t_jobov_lr == 0x2CF004u && g_jobov_phase != 1) { const int w = tw_wid_of_wait(); if (w >= 5 && w <= 9) { jo_views(2); jobov_rstart(); } }
-        if (t_jobov_lr == 0x192F4Cu && g_jobov_phase == 2) jo_views(1);
+        if (t_jobov_lr == PGM(0x2CF004u) && g_jobov_phase != 1) { const int w = tw_wid_of_wait(); if (w >= 5 && w <= 9) { jo_views(2); jobov_rstart(); } }
+        if (t_jobov_lr == PGM(0x192F4Cu) && g_jobov_phase == 2) jo_views(1);
     }
     bj_begin();   /* v202 */
     fr_start();   /* v113 */
@@ -4285,11 +4287,11 @@ static __attribute__((noinline)) void tw_ft_spans(uint32_t tid, uint64_t t1)
 void ps3_taskwait_end(void)
 {
     if (__builtin_expect(ps3_cntw_armed() || ps3_kmap_on(), 0) && g_active_ctx && g_active_ctx->thread_id == 1) { const u32 l = tw_lr1();
-        if (l == 0x116568u) ps3_cntw_phase(3); else if (l == 0x192F4Cu) ps3_cntw_phase(5); }
+        if (l == PGM(0x116568u)) ps3_cntw_phase(3); else if (l == PGM(0x192F4Cu)) ps3_cntw_phase(5); }
     if (__builtin_expect(dw_on(), 0) && g_active_ctx && g_active_ctx->thread_id == 1) dw_wait(1, tw_lr1(), -1);
     if (t_ft_tw0) { const uint64_t t1 = ps3_ft_now(); const uint32_t tid = g_active_ctx ? (uint32_t)g_active_ctx->thread_id : 999u;
         tw_ft_spans(tid, t1); t_ft_tw0 = 0; }
-    if (t_jobov_lr) { if (t_jobov_lr == 0x116568u && g_jobov_phase == 1) jobov_ustart(); t_jobov_lr = 0; }   /* local JOBOV */
+    if (t_jobov_lr) { if (t_jobov_lr == PGM(0x116568u) && g_jobov_phase == 1) jobov_ustart(); t_jobov_lr = 0; }   /* local JOBOV */
     w16p_end();   /* v241A W16PROF */
     if (t_tw_bw >= 0) { InterlockedDecrement(&g_tw_wid_n[t_tw_bw]); t_tw_bw = -1; }   /* v132 */
     t_late = 0;   /* LANE_LATE_US */
@@ -4382,7 +4384,7 @@ void ps3_taskwait_end(void)
             }
             char r[512]; int q = snprintf(r, sizeof r, "[KICK221] 10s: targeted kicks %ld (woke %ld, %ld fell back to wake-all) | ReadyCountStore per wid:",
                                           InterlockedExchange(&s_kt_calls, 0), InterlockedExchange(&s_kt_woke, 0), InterlockedExchange(&s_kt_fallback, 0));
-            for (int k = 0; k < 16; k++) { const long c = InterlockedExchange(&s_rcs_n[k], 0); if (c && q < (int)sizeof r - 24) q += snprintf(r + q, sizeof r - q, " w%d %ld", k, c); }
+            for (int k = 0; k < 16; k++) { const long c = InterlockedExchange(&s_rcs[k].n, 0); if (c && q < (int)sizeof r - 24) q += snprintf(r + q, sizeof r - q, " w%d %ld", k, c); }
             fprintf(stderr, "%s (woke %ld) (abx 0x%X)\n", r, InterlockedExchange(&s_rcs_woke, 0), (unsigned)g_abx);
         }
         s_tw_n = s_tw_us = s_tw_max = s_tw_fast = s_tw_spins = 0; s_tw_win0 = now;
@@ -4672,7 +4674,7 @@ static DWORD WINAPI spurs_kernel_thread(LPVOID p)
                     DWORD r;
                     /* local: a ready count stored after this pass looked at it but before the two lines above found nobody to
                      * wake (ps3_spurs_kick_wid returns when nothing is parked) and waited for the timer. The store bumps
-                     * s_rcs_n before it looks for sleepers, so either it sees us or we see the bump. */
+                     * s_rcs before it looks for sleepers, so either it sees us or we see the bump. */
                     if (k_rcs_seen != spurs_rcs_sum(k_owned_new ? k_owned_new : k_owned)) { r = WAIT_TIMEOUT; if (k_aud_sleep) t_aud_n[3]++; }
                     else if (t_tm2) {
                         LARGE_INTEGER due; due.QuadPart = -(wait_us * 10);
@@ -5081,7 +5083,7 @@ s32 cellSpursReadyCountStore(CellSpurs* spurs, CellSpursWorkloadId wid,
     /* The real store: the instance byte the kernel (poll thread) watches. */
     *(vm_base + (u32)(uintptr_t)spurs + SPURS_WKL_READY1 + wid) = (u8)value;
     if (wid < 16) {   /* v221A V221A_RCS: the kernel that owns wid sees the new ready count now, not after its nap */
-        InterlockedIncrement(&s_rcs_n[wid]); InterlockedIncrement(&s_rcs_gen[wid]);
+        InterlockedIncrement(&s_rcs[wid].n); InterlockedIncrement(&s_rcs[wid].gen);
         if (value) { extern __declspec(thread) long t_pipe_kicks[16]; t_pipe_kicks[wid]++; }   /* PIPE: kicks by this thread (ps3_pipe_kicks) */
         if (__builtin_expect(ps3_kmap_on(), 0)) ps3_kmap_kick((int)wid, value);
         if ((int)wid == bjc_wid() && bj_on() && bjev_on()) { const unsigned long long t = __rdtsc(); bjev_add(t, t, -1, (int)value, 2); }   /* v241A */
@@ -6894,7 +6896,7 @@ static void ca_phase(int ph)
 {
     if (s_ca_on < 0) s_ca_on = getenv("W0WP") ? 1 : 0;
     if (!s_ca_on) return;
-    const u32 base = vm_read32(0x0078BFC0u - 0x7C8Cu); if (base < 0x10000 || base >= 0xF0000000u) return;
+    const u32 base = vm_read32(PGM(0x0078BFC0u) - 0x7C8Cu); if (base < 0x10000 || base >= 0xF0000000u) return;
     const u32 pp = vm_read32(base - 0x7F38u); if (pp < 0x10000 || pp >= 0xF0000000u) return;
     const u32 cur = vm_read32(pp);
     if (s_ca_prev) { if (cur < s_ca_prev) s_ca_rst[s_ca_pph][ph]++; else s_ca_used[s_ca_pph] += cur - s_ca_prev; }
@@ -7185,7 +7187,7 @@ static void dw_report(void)
 /* called from ps3_taskwait_begin/end on the main thread with the wait's caller lr */
 static void dw_wait(int end, u32 lr, int wid)
 {
-    if (!end && lr == 0x2CF004u && wid >= 5 && wid <= 9 && s_dw_state != 1) {   /* drain start: close the window, snapshot */
+    if (!end && lr == PGM(0x2CF004u) && wid >= 5 && wid <= 9 && s_dw_state != 1) {   /* drain start: close the window, snapshot */
         dw_unprot();
         if (s_dw_state == 2) {   /* compare last frame's targets: changed by someone other than the drain? */
             long k = 0;
@@ -7194,7 +7196,7 @@ static void dw_wait(int end, u32 lr, int wid)
             dw_report();
         }
         memset((void*)s_dw_t, 0, sizeof s_dw_t); s_dw_tn = 0;
-        const u32 t = vm_read32(0x0078BFC0u - 0x7E98u); if (!t) return;
+        const u32 t = vm_read32(PGM(0x0078BFC0u) - 0x7E98u); if (!t) return;
         const u32 g = vm_read32(t - 0x7FA4u); if (!g) return;
         u32 v = vm_read32(g + 0x10000u - 0x4834u);
         for (int nv = 0; v && nv < 256; nv++, v = vm_read32(v + 0x2F4)) {
@@ -7212,7 +7214,7 @@ static void dw_wait(int end, u32 lr, int wid)
             }
         }
         s_dw_state = 1;
-    } else if (end && lr == 0x116568u && s_dw_state == 1) {   /* update starts: record values, lock the target pages */
+    } else if (end && lr == PGM(0x116568u) && s_dw_state == 1) {   /* update starts: record values, lock the target pages */
         if (!s_dw_prot) { s_dw_prot = (volatile uint8_t*)calloc(1u << 20, 1); AddVectoredExceptionHandler(1, dw_veh); }
         for (int h = 0; h < DW_H; h++) if (s_dw_t[h]) {
             s_dw_v0[h] = vm_read32(s_dw_t[h]);
@@ -7222,7 +7224,7 @@ static void dw_wait(int end, u32 lr, int wid)
         s_dw_open = 1;
         for (long i = 0; i < s_dw_pn; i++) { DWORD old; VirtualProtect(vm_base + ((size_t)s_dw_pl[i] << 12), 4096, PAGE_NOACCESS, &old); }
         s_dw_state = 2;
-    } else if (!end && lr == 0x192F4Cu && s_dw_state == 2) {   /* update ends */
+    } else if (!end && lr == PGM(0x192F4Cu) && s_dw_state == 2) {   /* update ends */
         dw_unprot();
     }
 }

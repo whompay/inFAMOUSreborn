@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* Included by main_native.cpp only. The scene walk's inner part, written by hand, same results bit for bit: what is set up for a pass (0025E418), its list of batches (00260C10, 0031E090, 0025CF00)
  * and for every drawn piece the matrices, constants, textures and vertex streams put into the command buffer (00323E40, 00258278, 0025B9C8, 0029B460, 00299AF8, 002995F0 and the small writers 0041xxxx).
  * A command goes into the buffer in one go where nobody watches the memory (g_v243a_stflag), else word by word in the usual way. Pieces of a kind not written here go to the original. LIVE_AB opt bit 524288 = off. */
@@ -8,10 +9,10 @@ void func_0014D858(ppu_context*); void func_00253028(ppu_context*); void func_00
 void func_00337030(ppu_context*); void func_002524D0(ppu_context*); void func_00497250(ppu_context*); void func_00495220(ppu_context*);
 void func_0025CD40(ppu_context*); void func_0025BB90(ppu_context*); void func_0025B920(ppu_context*); void func_002995F0(ppu_context*); void func_003D6130(ppu_context*); void func_00299AF8(ppu_context*); void func_0025CF00(ppu_context*);
 void func_0025B9C8(ppu_context*); void func_00323E40(ppu_context*); void func_00258278(ppu_context*); void func_0031E090(ppu_context*); void func_00260C10(ppu_context*); void func_0025E418(ppu_context*);
-namespace {
+PORT_LOCAL_NS {
 /* fixed places of the game (the original reads them from its tables of addresses) */
 constexpr uint32_t W_GCM = 0x8E40D4 /* the command buffer {begin, end, next, more} */, W_GCMP = 0x9689A4 /* pointer to the one in use */, W_CUR = 0x7CD088 /* the batch being drawn */, W_VIEW = 0x7CD080,
-    W_ST = 0x906490, W_FRAG = 0x968A00, W_PASS = 0x7CD084, W_SCR = 0x7899EC, W_MAT = 0x917900, W_H = 0x8E3880, W_ITER = 0x9B6B8C;
+    W_ST = 0x906490, W_FRAG = 0x968A00, W_PASS = 0x7CD084, W_SCR = PGM(0x7899EC), W_MAT = 0x917900, W_H = 0x8E3880, W_ITER = 0x9B6B8C;
 /* the stack as deep as the original has it: 003E0400 lays its job out by where the stack is */
 struct WS { ppu_context* c; uint64_t sp; WS(ppu_context* x, uint32_t n) : c(x), sp(x->gpr[1]) { x->gpr[1] = sp - n; } ~WS() { c->gpr[1] = sp; } };
 inline bool wk_free(uint32_t a, uint32_t n) { return !(g_v243a_stflag[a >> 7] | g_v243a_stflag[(a + n - 1) >> 7]); }   /* up to 128 bytes */
@@ -252,12 +253,12 @@ void wk_spu(ppu_context* c, uint32_t inst)
 inline void wk_piece(ppu_context* c, uint32_t inst)
 {
     const uint32_t fn = rd32(rd32(rd32(inst) + 8));
-    if (fn == 0x14BCB0 || fn == 0x14D768) {
+    if (fn == PGM(0x14BCB0) || fn == PGM(0x14D768)) {
         const uint32_t M = rd32(inst + 12), m = rd32(rd32(W_PASS)); if (!dr16(M + 4)) return;
-        if (fn == 0x14D768 && (dr8(rd32(inst + 0x14)) & 0x18)) { wk_virt(c, inst, 8, inst, 0); return; }
+        if (fn == PGM(0x14D768) && (dr8(rd32(inst + 0x14)) & 0x18)) { wk_virt(c, inst, 8, inst, 0); return; }
         wk_mesh(c, m + 0x200, M, W_GCM); return;
     }
-    if (fn == 0x14D858) { wk_spu(c, inst); return; }
+    if (fn == PGM(0x14D858)) { wk_spu(c, inst); return; }
     wk_note(fn); wk_virt(c, inst, 8, inst, 0);
 }
 /* 0025B9C8: the end of every draw */
@@ -276,7 +277,7 @@ inline void wk_draw(ppu_context* c, uint32_t P, uint32_t draw)
 /* 0031BBC8: how much of an object of this kind shows */
 inline float wk_fade(uint32_t o, uint32_t key)
 {
-    const float f = dr8(o + 0x2B8) ? rdf(0x569280 + rd32(0x7D5F80 + 0x10C) * 4) : 1.0f; const uint32_t l = rd32(o + 0x14) + 0x1F0, n = rd32(l + 4), e = rd32(l);
+    const float f = dr8(o + 0x2B8) ? rdf(PGM(0x569280) + rd32(0x7D5F80 + 0x10C) * 4) : 1.0f; const uint32_t l = rd32(o + 0x14) + 0x1F0, n = rd32(l + 4), e = rd32(l);
     for (uint32_t i = 0; (int32_t)i < (int32_t)n; i++) if (rd32(e + i * 8) == key) return f * rdf(rd32(rd32(o + 0x160) + 0x640) + rd32(e + i * 8 + 4) * 4);
     return f;
 }
@@ -414,14 +415,14 @@ inline void wk_batch(ppu_context* c, uint32_t P)
             const uint32_t x = rd32(d + 4); _mm_prefetch((const char*)vm_base + rd32(x + 0x14), _MM_HINT_T0); _mm_prefetch((const char*)vm_base + rd32(x + 12), _MM_HINT_T0); _mm_prefetch((const char*)vm_base + rd32(x + 12) + 64, _MM_HINT_T0);
             if ((int32_t)(i + 3) < (int32_t)rd32(n + 4)) _mm_prefetch((const char*)vm_base + rd32(d + 12), _MM_HINT_T0);
         }
-        if (fn == 0x323E40) wk_323E40(c, P, d); else if (fn == 0x258278) wk_258278(c, P, d); else if (fn == 0xCB050) wk_0CB050(c, P, d); else if (fn == 0xC95C8) wk_0C95C8(c, P, d); else if (fn == 0xC7C90) wk_0C7C90(c, P, d); else if (fn == 0x261910) wk_261910(c, P, d);
+        if (fn == PGM(0x323E40)) wk_323E40(c, P, d); else if (fn == PGM(0x258278)) wk_258278(c, P, d); else if (fn == PGM(0xCB050)) wk_0CB050(c, P, d); else if (fn == PGM(0xC95C8)) wk_0C95C8(c, P, d); else if (fn == PGM(0xC7C90)) wk_0C7C90(c, P, d); else if (fn == PGM(0x261910)) wk_261910(c, P, d);
         else { wk_note(fn); wk_virt(c, P, 0x1C, P, d); }
     }
 }
 /* 0031E090: how it is mixed with what is there, the view, the batch */
 inline void wk_31E090(ppu_context* c, uint32_t P)
 {
-    WS f(c, 0x90); const uint32_t k = 0x569280 + rd32(rd32(rd32(W_CUR)) + 0x28) * 8, b = rd32(W_GCMP), x = rd32(k + 12), y = rd32(k + 16);
+    WS f(c, 0x90); const uint32_t k = PGM(0x569280) + rd32(rd32(rd32(W_CUR)) + 0x28) * 8, b = rd32(W_GCMP), x = rd32(k + 12), y = rd32(k + 16);
     if (const uint32_t n = wk_room(c, b, 12)) { Pk<12> p(n); p.w(0, 0x80314); p.w(4, x << 16 | (x & 0xFFFF)); p.w(8, y << 16 | (y & 0xFFFF)); p.done(b); }
     const int32_t s = (int32_t)rd32(P + 0x304); if (s >= 0) wk_c4(c, rd32(W_GCMP), s, wk_raw(W_MAT + 16), wk_raw(W_MAT + 32), wk_raw(W_MAT + 48), wk_raw(W_MAT + 64));
     wk_batch(c, P);
@@ -441,10 +442,13 @@ void wk_pass(ppu_context* c, uint32_t P)
     const uint32_t it = f.b + 0x70; const uint32_t fn = rd32(rd32(rd32(P) + 0x18)); wk_w32(it + 4, rd32(W_ITER)); wk_w32(it, rd32(W_PASS) + 8); wk_w32(W_ITER, it);
     for (;;) {
         const uint32_t n = rd32(rd32(it)); wk_w32(it, n + 8); if (!n) break;
-        if (const uint32_t nx = rd32(n + 8)) { _mm_prefetch((const char*)vm_base + nx, _MM_HINT_T0); _mm_prefetch((const char*)vm_base + nx + 64, _MM_HINT_T0); }
+        if (const uint32_t nx = rd32(n + 8)) {   /* the next batch and the one after it: the next one's material and its first piece as well */
+            _mm_prefetch((const char*)vm_base + nx, _MM_HINT_T0); _mm_prefetch((const char*)vm_base + nx + 64, _MM_HINT_T0); if (const uint32_t n2 = rd32(nx + 8)) { tr_pre(n2); tr_pre(n2 + 64); }
+            if (rd32(nx + 0x14)) { const uint32_t m2 = rd32(nx); if ((int32_t)m2 > 0) tr_pre(rd32(m2 + 0x1C)); tr_pre(rd32(rd32(nx + 0x10))); }
+        }
         if (!rd32(n + 0x14)) { c->gpr[3] = rd32(W_VIEW) + 0x380; c->gpr[4] = rd32(W_PASS); c->gpr[5] = n; func_000B0720(c); drain(c); continue; }
         const uint32_t m = rd32(n);
-        if ((int32_t)m >= 0) { wk_w32(W_CUR, n); if (fn == 0x31E090) wk_31E090(c, P); else if (fn == 0x25CF00) wk_batch(c, P); else { wk_note(fn); wk_virt(c, P, 0x18, P, 0); } }
+        if ((int32_t)m >= 0) { wk_w32(W_CUR, n); if (fn == PGM(0x31E090)) wk_31E090(c, P); else if (fn == PGM(0x25CF00)) wk_batch(c, P); else { wk_note(fn); wk_virt(c, P, 0x18, P, 0); } }
         else {   /* counts what of it can be seen */
             wk_flush(c, P); uint32_t at = rd32(W_GCM + 8); if (at + 4 > rd32(W_GCM + 4)) { c->gpr[3] = W_GCM; c->gpr[4] = 1; func_003AA4C0(c); drain(c); at = rd32(W_GCM + 8); }
             vm_write32(rd32(rd32(W_VIEW) + 0x700) + ~m * 80 + 0x38, at); at = rd32(W_GCM + 8); wk_w32(W_GCM + 8, at + 4); wk_w32(at, 0); if (dr8(P + 0x29)) { wk_sten(c, rd32(W_GCMP), 0x207, 0, 0xFF); wk_w8(W_ST + 0x8FC, 0); }

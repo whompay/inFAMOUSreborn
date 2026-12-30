@@ -20,6 +20,7 @@ typedef struct {
 } WfOps;
 #include "ps3emu/ps3_statdraw.h"
 WfOps g_wf_ops;
+extern void rsx_cp_spill(void);
 extern void rsx_sd_expand(rsx_state* st, const unsigned char* p, u32 n);
 extern void rsx_pd_expand(rsx_state* st, const unsigned char* p, u32 n);
 volatile u32 g_gcm_map_gen;                                      /* counts changes of the IO table */
@@ -81,6 +82,7 @@ static __attribute__((noinline)) u32 wf_pd_n(const u8* p, u32 count)
     PdHead h; pd_head(&h, p + 4);
     return h.words + h.item * n == count ? n : 0;
 }
+static u32 s_wf_slack;   /* TIGHT_ROOM: the part of the chunk's bound its lists do not need as lists */
 static __attribute__((noinline)) u32 wf_sd_room(const u8* p, u32 count)
 {
     const u32 n = wf_sd_n(p, count); u32 r = 0;
@@ -99,9 +101,9 @@ static __attribute__((noinline)) void wf_sd(rsx_state* st, const u8* p, u32 coun
     st->surface_dirty = st->viewport_dirty = st->blend_dirty = st->depth_dirty = st->stencil_dirty = 0;
     st->color_mask_dirty = st->alpha_dirty = st->shader_dirty = st->vertex_dirty = st->texture_dirty = 0;
     if (m) { if (g_wf_ops.plist && g_wf_ops.plist(st, p + 4, n)) { *nbeg += n; *nvert += 128u * wf_sd_room(p, count); return; }
-        *same = 0; rsx_pd_expand(st, p + 4, n); *same = 0; return; }
+        *same = 0; rsx_cp_spill(); rsx_pd_expand(st, p + 4, n); *same = 0; return; }
     if (g_wf_ops.list && g_wf_ops.list(st, p + 4, n)) { *nbeg += n; *nvert += 128u * wf_sd_room(p, count); return; }
-    *same = 0; rsx_sd_expand(st, p + 4, n); *same = 0;
+    *same = 0; rsx_cp_spill(); rsx_sd_expand(st, p + 4, n); *same = 0;
 }
 /* needs an empty open segment (after cp_close). -1 = taken: registers are recorded, constants noted (wf_consts); else the CPF_ reason, nothing changed */
 static int wf_take(u32 tgt, u32 put, u32* nwords, u32* ndraw)
@@ -109,7 +111,7 @@ static int wf_take(u32 tgt, u32 put, u32* nwords, u32* ndraw)
     extern uint8_t* vm_base;
     if (__builtin_expect(!s_wf_init, 0)) wf_init();
     u32 io = tgt, nw = 0, nd = 0, nj = 0, inb = 0, pg = 0xFFFFFFFFu; const u8* pb = NULL; int why;
-    s_wf_np = 0; s_wf_nside = 0;
+    s_wf_np = 0; s_wf_nside = 0; s_wf_slack = 0;
 #define WF_FAIL(r) do { why = (r); goto fail; } while (0)
     for (;;) {
         if (__builtin_expect((io >> 20) != pg, 0)) {
@@ -184,7 +186,7 @@ static int wf_take(u32 tgt, u32 put, u32* nwords, u32* ndraw)
                     continue;
                 }
                 if (c & WF_IA) ia = 1;
-                if ((c & WF_SD) && type == 2) { nd += wf_sd_room(p, count); break; }
+                if ((c & WF_SD) && type == 2) { const u32 r = wf_sd_room(p, count), m = wf_pd_n(p, count), t = m ? m : 1u; nd += r; if (r > t) s_wf_slack += r - t; break; }
                 wf_rec(r, d);
             }
             if (dr) nd += type == 2 ? count : 1u;

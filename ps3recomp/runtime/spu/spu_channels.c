@@ -13,6 +13,7 @@
  */
 
 #define SPU_CHANNELS_IMPL 1   /* v182b: no inline spu_wrch macro in its own TU (spu_context.h) */
+#include "ps3emu/region_addr.h"
 #include "../../libs/video/rsx_getenv_cache.h"   /* cached getenv(): SPU hot paths called getenv per PM run (2026-10-04) */
 #include "spu_dma.h"
 #include "spu_coherency.h" /* lock-line lock + PPU-write coherence bitmap */
@@ -2916,7 +2917,7 @@ static volatile long long s_jlp_j[2][16], s_jlp_t[2][32], s_jlp_p[2], s_jlp_pb[2
 static inline uint32_t jlp_r32(uint32_t a) { uint32_t v; memcpy(&v, vm_base + a, 4); return __builtin_bswap32(v); }
 static void jlp_refresh(void)
 {
-    const uint32_t toc = 0x0078BFC0u; uint32_t h = jlp_r32(toc - 0x7B98u); if (!h) return; h = jlp_r32(h - 0x8000u);
+    const uint32_t toc = PGM(0x0078BFC0u); uint32_t h = jlp_r32(toc - 0x7B98u); if (!h) return; h = jlp_r32(h - 0x8000u);
     int n = 0; uint32_t link = h;
     for (int g = 0; g < 256 && n < 64; g++) { const uint32_t L = jlp_r32(link); if (L < 0x10000u || L >= 0x60000000u) break; link = L + 0x70;
         const uint32_t J = L + 0x24; s_jl_L[n] = L; s_jl_J[n] = J; s_jl_tab[n] = jlp_r32(J); s_jl_pool[n] = jlp_r32(J + 0x20);

@@ -1,3 +1,4 @@
+#include "ps3emu/region_addr.h"
 /* rsx_gfxset.h (part of rsx_d3d12_backend.c) -- graphics settings that change while the game runs.
  *
  * The settings menu (rsx_ui_overlay.c, render thread) calls rsx_gfxset(key, value). What only one shader constant or one
@@ -10,6 +11,7 @@
  *                               out by this factor. The middle map covers what lies inside its border, so its shadows get
  *                               coarser by the same factor: made for SHADOW_RES 2048 and up.
  *   SHADOW_RES=1024|2048|4096   size of the shadow maps (the game: 1024)
+ *   BACK_BUFFERS=3|2            picture buffers: 2 = the GPU waits for the screen, a frame longer than one refresh costs two
  *   SHADOWS, TEX_ANISO, TEX_MIPS, RES_SCALE, UPSCALER   as at start-up, now also live
  *
  * RES_SCALE / UPSCALER stay start-up settings while FSR frame generation runs (its swap chain is AMD's). */
@@ -17,6 +19,7 @@
 #define GS_SAMP   1   /* sampler tables again (anisotropy, mipmaps, the upscaler's LOD bias) */
 #define GS_SHADOW 2   /* shadow maps on / off, their size */
 #define GS_RES    4   /* render size, upscaler, back buffer size */
+#define GS_BUFS   8   /* two or three picture buffers */
 #define GS_WAIT_MS 350   /* the size settings: this long after the last change, so walking through a list costs one switch */
 static void sd_empty(const char* why); static void pd_empty(const char* why);   /* rsx_statdraw.h, rsx_picdraw.h */
 static volatile LONG s_gs_pend = 0;
@@ -27,6 +30,7 @@ static volatile u32 s_gs_shdim = 1024;       /* SHADOW_RES asked for; s_shd_dim 
 static volatile float s_gs_shdist = 1.0f;    /* SHADOW_DIST */
 static int s_gs_lit0 = 0;                    /* SHADOW_LIT as started */
 static char s_gs_up[32];                     /* UPSCALER and RES_SCALE as last asked for (render thread) */
+static volatile u32 s_gs_nbuf = 3;           /* BACK_BUFFERS asked for; s_nbuf = in use */
 static float s_gs_rs = 0.0f;
 
 /* The render and output size for a RES_SCALE, with the upscaler's share of it. */
@@ -35,6 +39,7 @@ static void res_sizes(float sc)
     const u32 width = s_d3d.width, height = s_d3d.height;
     if (!(sc >= 1.0f)) sc = 1.0f;
     if (sc > 3.0f) sc = 3.0f;
+    { const char* e = getenv("MAP_RES"); s_map_res = !(e && *e == '0'); }
     s_outw = s_outh = 0; s_out_scale = 1.0f;
     s_res_scale = sc;
     s_bbw = ((u32)((float)width * sc + 0.5f) + 1u) & ~1u;
@@ -105,16 +110,16 @@ static void shadow_dist_tick(void)
     const float k = s_gs_shdist;
     if (k == have || st < 0 || !vm_base) return;
     if (!st) {
-        if (lod_f(0x00568338u) != 300.0f || lod_f(0x0056833Cu) != 910.0f || lod_f(0x00568340u) != 3000.0f || lod_f(0x00789960u) != 0.001f) {
-            if (lod_be(0x00568338u)) { st = -1; fprintf(stderr, "[SHADOW] border table not found -- SHADOW_DIST has no effect%c", 10); }
+        if (lod_f(PGM(0x00568338u)) != 300.0f || lod_f(PGM(0x0056833Cu)) != 910.0f || lod_f(PGM(0x00568340u)) != 3000.0f || lod_f(PGM(0x00789960u)) != 0.001f) {
+            if (lod_be(PGM(0x00568338u))) { st = -1; fprintf(stderr, "[SHADOW] border table not found -- SHADOW_DIST has no effect%c", 10); }
             return;   /* not loaded yet */
         }
         MEMORY_BASIC_INFORMATION mbi;
-        if (!VirtualQuery(vm_base + 0x00568340u, &mbi, sizeof mbi) || !(mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))) {
+        if (!VirtualQuery(vm_base + PGM(0x00568340u), &mbi, sizeof mbi) || !(mbi.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE))) {
             st = -1; fprintf(stderr, "[SHADOW] border table is read-only (0x%lX) -- SHADOW_DIST has no effect%c", (unsigned long)mbi.Protect, 10); return; }
         st = 1;
     }
-    lod_wf(0x00568340u, 3000.0f * k); lod_wf(0x00789960u, 0.001f / k); have = k;
+    lod_wf(PGM(0x00568340u), 3000.0f * k); lod_wf(PGM(0x00789960u), 0.001f / k); have = k;
     fprintf(stderr, "[SHADOW] middle / far shadow border at %.0f (SHADOW_DIST %.2f)%c", 3000.0f * k, k, 10);
 }
 
@@ -124,6 +129,24 @@ static void shadow_dist_tick(void)
  * Without this a finer map would still miss the thin wires the small one dropped. The game fills the block anew every frame
  * (func_002539B0), so the size is put in there (tools/shadow_hooks.py); the tick only covers the frame of the switch. */
 unsigned ps3_shadow_view_dim(unsigned d) { return d == 1024u ? s_shd_dim : d; }
+/* The pool the visibility jobs (50f3) put their finds into: one for all views of a frame, 360 KB in the game (func_00250638), made for
+ * the PS3's draw distances. A job that finds it full drops its whole block without a word, so with longer distances (SHADOW_DIST,
+ * LOD_CLASS_SCALE) a piece of the city was missing from the far shadow map in some frames: shadows of whole buildings flickered. Ours is
+ * larger and lies above everything sys_memory hands out (0x40000000 up, ~0x4B000000 in use); the game's own stays allocated, so its heap
+ * looks as before. Put in by tools/pool_hooks.py. VIS_POOL_KB=0 keeps the game's own, another number sets the size (tests). */
+void ps3_vis_pool(unsigned view_sys)
+{
+    extern uint8_t* vm_base;
+    const char* e = getenv("VIS_POOL_KB"); unsigned kb = e && *e ? (unsigned)atoi(e) : 1536u;
+    const u32 at = 0x4E000000u;
+    if (!vm_base || !kb) return;
+    if (kb < 64u) kb = 64u; if (kb > 8192u) kb = 8192u;
+    kb &= ~63u;
+    for (u32 i = 0; i < kb * 1024u; i += 0x10000u) *(volatile uint8_t*)(vm_base + at + i) = 0;   /* commits the pages */
+    const u32 v[3] = { at, at, at + kb * 1024u };                                             /* start, next free, end */
+    for (int i = 0; i < 3; i++) { const u32 b = _byteswap_ulong(v[i]); memcpy(vm_base + view_sys + 0x180u + 4u * (u32)i, &b, 4); }
+    fprintf(stderr, "[VIS_POOL] room for the visibility results: %u KB (the game's own: 360)%c", kb, 10);
+}
 static void shadow_cull_tick(void)
 {
     static u32 have = 1024; static int logged = 0;
@@ -131,13 +154,13 @@ static void shadow_cull_tick(void)
     const u32 d = s_shd_dim;
     if ((d == 1024 && have == 1024) || !vm_base) return;
     const u32 sys = lod_be(0x008EA038u);
-    if (sys < 0x40000000u || sys >= 0x4F000000u || lod_be(sys) != 0x00728568u) return;
+    if (sys < 0x40000000u || sys >= 0x4F000000u || lod_be(sys) != PGM(0x00728568u)) return;
     const u32 arr = lod_be(sys + 0x1F0u), n = lod_be(sys + 0x1F4u);
     if (arr < 0x40000000u || arr >= 0x4F000000u || n > 8u) return;
     u32 seen = 0, set = 0;
     for (u32 i = 0; i < n; i++) {
         const u32 v = lod_be(arr + 4u * i);
-        if (v < 0x40000000u || v >= 0x4F000000u || lod_be(v) != 0x0072BD78u) continue;
+        if (v < 0x40000000u || v >= 0x4F000000u || lod_be(v) != PGM(0x0072BD78u)) continue;
         const u32 b = v + 0x8C8u, w = lod_be(b);
         if (w != lod_be(b + 4u) || (w != 1024u && w != 2048u && w != 4096u)) continue;
         const float h = (float)w * 0.5f;
@@ -207,7 +230,7 @@ static int back_buffers_get(void)
 {
     D3D12_CPU_DESCRIPTOR_HANDLE h;
     RSX_D3D12_CPU_HEAP_START(s_d3d.rtv_heap)(s_d3d.rtv_heap, &h);
-    for (u32 i = 0; i < FRAME_COUNT; i++) {
+    for (u32 i = 0; i < s_nbuf; i++) {
         if (FAILED(s_d3d.swap_chain->lpVtbl->GetBuffer(s_d3d.swap_chain, i, &IID_ID3D12Resource, (void**)&s_d3d.render_targets[i]))) return 0;
         s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_d3d.render_targets[i], NULL, h);
         h.ptr += s_d3d.rtv_descriptor_size;
@@ -218,7 +241,7 @@ static int back_buffers_resize(void)
 {
     const u64 fv = s_d3d.fence_values[s_d3d.frame_index];
     for (u32 i = 0; i < FRAME_COUNT; i++) if (s_d3d.render_targets[i]) { s_d3d.render_targets[i]->lpVtbl->Release(s_d3d.render_targets[i]); s_d3d.render_targets[i] = NULL; }
-    const HRESULT hr = s_d3d.swap_chain->lpVtbl->ResizeBuffers(s_d3d.swap_chain, FRAME_COUNT, BBW, BBH, DXGI_FORMAT_R8G8B8A8_UNORM,
+    const HRESULT hr = s_d3d.swap_chain->lpVtbl->ResizeBuffers(s_d3d.swap_chain, s_nbuf, BBW, BBH, DXGI_FORMAT_R8G8B8A8_UNORM,
                                                              s_tearing_ok ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0);
     if (!back_buffers_get()) fprintf(stderr, "[GFXSET] back buffers lost%c", 10);
     s_d3d.frame_index = s_d3d.swap_chain->lpVtbl->GetCurrentBackBufferIndex(s_d3d.swap_chain);
@@ -232,6 +255,7 @@ static void gfx_res_apply(void)
 {
     const struct { float rs, os; u32 w, h, ow, oh; } o = { s_res_scale, s_out_scale, s_bbw, s_bbh, s_outw, s_outh };
     const u32 rw = RBW, rh = RBH, bw = BBW, bh = BBH;
+    u32 mm[2] = { 256u, 256u }, bm[2] = { 896u, 512u }; res_scale_dims(&mm[0], &mm[1]); res_scale_dims(&bm[0], &bm[1]);   /* the two maps' pictures */
 #ifdef PS3RECOMP_DLSS
     rsx_dlss_reload();
 #endif
@@ -245,15 +269,21 @@ static void gfx_res_apply(void)
     }
 #ifdef PS3RECOMP_DLSS
     rsx_dlss_device_init(s_d3d.device, RBW, RBH, BBW, BBH);     /* the sizes that came out (nothing else the second time) */
-    s_dlss_hk = rsx_dlss_hooks_on();
+    s_dlss_hk = rsx_dlss_hooks_on(); s_om_state = -1;
 #endif
     if (RBW != rw || RBH != rh) { surf_drop(rw, rh); cull_block_reset(); pd_empty("render size changed"); }
+    { u32 a[2] = { 256u, 256u }, b[2] = { 896u, 512u }; res_scale_dims(&a[0], &a[1]); res_scale_dims(&b[0], &b[1]);
+      if (a[1] != mm[1] || b[1] != bm[1]) { surf_drop(mm[0], mm[1]); surf_drop(bm[0], bm[1]); } }
     shared_depth_make();
     s_gs_pend |= GS_SAMP;
 }
 static __declspec(noinline) void gfxset_tick(void)
 {
     shadow_dist_tick(); shadow_cull_tick();
+#ifdef PS3RECOMP_DLSS
+    if (s_present_this_frame && s_d3d.device && (rsx_dlss_watch_due() || (s_dlss_hk >= 0 && s_dlss_hk != rsx_dlss_hooks_on()))) {   /* Skip Covered Scenery without an upscaler */
+        rf_wait_idle(); if (rsx_dlss_watch_due()) rsx_dlss_watch_set(); s_dlss_hk = rsx_dlss_hooks_on(); s_om_state = -1; }
+#endif
     LONG p = s_gs_pend;
     if (!p || !s_present_this_frame || !s_d3d.device) return;
     if ((p & GS_RES) && GetTickCount64() - s_gs_res_ms < GS_WAIT_MS) p &= ~GS_RES;
@@ -267,6 +297,11 @@ static __declspec(noinline) void gfxset_tick(void)
         const u32 d = s_gs_shdim, was = s_shd_dim;
         if (d != was) { surf_drop(was, was); s_shd_dim = d; sd_empty("shadow map size changed"); shadow_cull_tick();
             fprintf(stderr, "[SHADOW] shadow maps %ux%u (SHADOW_RES)%c", d, d, 10); }
+    }
+    if ((p & GS_BUFS) && s_gs_nbuf != s_nbuf) {
+        const u32 was = s_nbuf; s_nbuf = s_gs_nbuf;
+        if (!back_buffers_resize()) { s_nbuf = was; back_buffers_resize(); }
+        fprintf(stderr, "[GFXSET] %u picture buffers%c", s_nbuf, 10);
     }
     if (p & GS_RES) { gfx_res_apply(); p |= InterlockedAnd(&s_gs_pend, ~GS_SAMP) & GS_SAMP; }
     if (p & GS_SAMP) samp_rebuild();
@@ -292,6 +327,7 @@ void rsx_gfxset(const char* key, const char* v, int boot)
         if (boot) s_shd_dim = s_gs_shdim; else if (s_gs_shdim != s_shd_dim) InterlockedOr(&s_gs_pend, GS_SHADOW); }
     else if (boot) return;
     else if (!strcmp(key, "SHADOWS")) { const int on = atoi(v) != 0; if (on != shadows_on() || (s_gs_pend & GS_SHADOW)) { s_gs_shadows = on; InterlockedOr(&s_gs_pend, GS_SHADOW); } }
+    else if (!strcmp(key, "BACK_BUFFERS")) { if (rsx_gfxset_fixed()) return; s_gs_nbuf = atoi(v) == 2 ? 2u : 3u; InterlockedOr(&s_gs_pend, GS_BUFS); }
     else if (!strcmp(key, "TEX_ANISO")) { int a = atoi(v); if (a > 16) a = 16; if (a != s_samp_fa && s_samp_fa != -2) { s_samp_fa = a; InterlockedOr(&s_gs_pend, GS_SAMP); } }
     else if (!strcmp(key, "TEX_MIPS")) { const float m = atoi(v) ? D3D12_FLOAT32_MAX : 0.0f; if (m != s_samp_maxlod) { s_samp_maxlod = m; InterlockedOr(&s_gs_pend, GS_SAMP); } }
     else if (!strcmp(key, "RES_SCALE") || !strcmp(key, "UPSCALER")) {

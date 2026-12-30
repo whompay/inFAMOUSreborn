@@ -129,7 +129,7 @@ static uint32_t nat_hand2_e8de_loop(spu_context* ctx, int step)
             }
             uint32_t pen = 0, ask = 0;
             if (pd.on) {
-                const int may = pd.q_ok && !(sd.on && sd.q_ok) && place < SD_AREA_END && !(ls[D] & 24), seen = !((ls[D] & 64) || ls[T]), spot = __builtin_expect(s_sd_test == 1 || s_sd_test == 2, 0) && may;
+                const int may = pd.q_ok && !(sd.on && sd.q_ok) && SD_IN_AREA(place) && !(ls[D] & 24), seen = !((ls[D] & 64) || ls[T]), spot = __builtin_expect(s_sd_test == 1 || s_sd_test == 2, 0) && may;
                 pen = may ? e8_pd_entry(&pd, place) : 0;
                 if (!ent && (!pen || spot || s_sd_test == 3)) {
                     e8_get2(ctx, step, fast, tag, 0x12840, d4_r32(ls + D + 4) & ~15u, 112);
@@ -147,7 +147,7 @@ static uint32_t nat_hand2_e8de_loop(spu_context* ctx, int step)
             }
             if (sd.on) {
                 if (d4_r32(ls + vB._u32[0] + 8) != sd.end) sd.end = 0;   /* the material wrote something: the list is closed */
-                const int may = sd.q_ok && place < SD_AREA_END && !(ls[D] & 24), seen = !((ls[D] & 64) || ls[T]);
+                const int may = sd.q_ok && SD_IN_AREA(place) && !(ls[D] & 24), seen = !((ls[D] & 64) || ls[T]);
                 const uint32_t had = ent;
                 if (__builtin_expect(s_sd_test > 0 && s_sd_test != 3, 0) && may) { sd_test_enter(ls, &sd, place); s_sdt_items++; }
                 ent = may ? e8_sd_entry(&sd, place) : 0;

@@ -7,9 +7,8 @@
  *   DLSS_MODE=dlaa (default): the game renders at its normal internal resolution and DLSS replaces the aliased image
  *     with a temporally anti-aliased one of the same size.
  *   DLSS_MODE=quality | balanced | performance (| ultra): upscaling. The game renders at 67 / 58 / 50 (/ 33) % of the
- *     output size (RES_SCALE), never below the PS3's own 720p, and DLSS rebuilds the full-size image. The HUD is
- *     drawn by the game at the render size too; it is laid over DLSS's output enlarged smoothly. Frames DLSS does not
- *     run on (menus, loading screens, video) are enlarged bilinear.
+ *     output size (RES_SCALE), never below the PS3's own 720p, and DLSS rebuilds the full-size image. The HUD and the
+ *     menus are drawn at the output size on top of it (rsx_hudnative.h; HUD_NATIVE=0: at the render size, enlarged).
  *
  * What the backend provides:
  *   - record time (FIFO thread): every draw that rasterizes the main 3D scene gets a sub-pixel camera jitter
@@ -37,7 +36,7 @@
  *      output size (never below 720p), then enlarges and sharpens the finished frame. Uses no earlier frame, so
  *      nothing can smear; it is not anti-aliasing. Built in (third_party/ffx_fsr1), no SDK. FSR1_SHARPNESS=<0..2>
  *      stops, 0 = sharpest (default 0.2).
- *      FSR_FG=1 AMD FSR frame generation (with DLSS or FSR upscaling on): the swap chain is wrapped in AMD's proxy,
+ *      FSR_FG=1 (only in a build with PS3RECOMP_FSR_FG=ON) AMD FSR frame generation (with DLSS or FSR upscaling on): the swap chain is wrapped in AMD's proxy,
  *      which presents a generated frame between every two real ones; off on menus, loading screens and videos.
  *      FSR_DLL_DIR=<dir> where amd_fidelityfx_loader_dx12.dll is (default: next to the exe, then
  *      ..\..\fsr-sdk\Kits\FidelityFX\signedbin).
@@ -107,6 +106,9 @@ void  rsx_dlss_note_many(uint32_t n, uint32_t last_index, uint32_t zeta_off);   
 /* render_frame: the batch just handed to the render thread; present = it ends with a Present. */
 void  rsx_dlss_handoff(int present);
 int   rsx_dlss_hooks_on(void);   /* v243K: DLSS / FSR / probe configured (per-draw hooks needed) */
+int   rsx_dlss_watching(void);   /* no upscaler, but depth and camera are collected (rsx_hide.inl) */
+int   rsx_dlss_watch_due(void); void rsx_dlss_watch_set(void);   /* that has to change / change it: both threads idle, between two frames */
+int  rsx_dlss_jitter_on(void);   /* the picture is moved by parts of a pixel each frame */
 uint32_t rsx_dlss_exec_zeta(void);   /* main depth surface (guest offset) of the batch being executed */
 /* Replay: index of the batch's last main-scene draw (0xFFFFFFFF = none). Right after it the scene depth is complete;
  * the game clears it later in the frame (its HUD draws with depth), so the backend hands it over there. */
@@ -130,10 +132,35 @@ void  rsx_dlss_capture_color(struct ID3D12GraphicsCommandList* cl, struct ID3D12
  * backbuffer. */
 void  rsx_dlss_capture_finished(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* display);
 
-/* End of a presented frame on the render thread: back buffer in RENDER_TARGET state (restored on return);
- * zeta = the scene depth surface (R24G8_TYPELESS) in zeta_state (restored on return), or NULL. */
-void  rsx_dlss_frame_end(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* backbuffer,
-                         uint32_t w, uint32_t h, struct ID3D12Resource* zeta, uint32_t zeta_state);
+/* Moving objects (rsx_objmv.h), render thread, before rsx_dlss_frame_end. state: this frame's camera and the last one's (by
+ * rows, D3D depth), the camera's movement, render size and jitter in pixels; bit 0 = this frame's camera is known, bit 1 = the
+ * motion since the last frame too. inverse: of a 4x4. depth: the scene's depth, ready to be bound (DEPTH_WRITE). set: the
+ * buffer with the objects' motion (R16G16_FLOAT, render size, 32768 = no object there), NULL = none this frame. */
+int   rsx_dlss_objmv_state(float* cam, float* prev, float* delta, float* size_jitter);
+int   rsx_dlss_objmv_inverse(const float* m, double* o);
+struct ID3D12Resource* rsx_dlss_objmv_depth(struct ID3D12GraphicsCommandList* cl);
+void  rsx_dlss_objmv_set(struct ID3D12Resource* mv);
+
+/* End of a presented frame on the render thread: back buffer in RENDER_TARGET state (restored on return), rtv = its view.
+ * fin: the finished display buffer (render size, PIXEL_SHADER_RESOURCE), read where it is when rsx_dlss_direct() says so; NULL = the
+ * frame is on the back buffer already (or was taken by rsx_dlss_capture_finished). Returns 0 when nothing was written: with fin, the
+ * caller then copies the display buffer. */
+int   rsx_dlss_frame_end(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* backbuffer,
+                         uint32_t w, uint32_t h, struct ID3D12Resource* fin, size_t rtv);
+int   rsx_dlss_direct(void);
+/* The HUD at the output size (rsx_hudnative.h). native_ok: everything is there for an output of w x h. scene_frame: the batch being
+ * executed holds a scene the upscaler works on. native_scene: right after the composite -- the display buffer (render size) goes
+ * through the upscaler into the backbuffer (RENDER_TARGET), always filled afterwards. native_end: instead of rsx_dlss_frame_end;
+ * scene = native_scene ran. hud_native: HUD_NATIVE, not 0. collects: camera and objects of every scene draw are noted. */
+int   rsx_dlss_native_ok(uint32_t w, uint32_t h);
+int   rsx_dlss_scene_frame(void);
+void  rsx_dlss_native_scene(struct ID3D12GraphicsCommandList* cl, struct ID3D12Resource* display, uint32_t* state, struct ID3D12Resource* backbuffer, size_t rtv);
+void  rsx_dlss_native_end(struct ID3D12GraphicsCommandList* cl, int scene);
+int   rsx_dlss_hud_native(void);
+int   rsx_dlss_collects(void);
+/* A full-screen overlay without depth writes is drawn a second time into the scene DLSS works on, instead of being carried over from
+ * two copies of the picture (rsx_dlss_capture_overlay). Returns 0 when there is no such scene; the caller restores its target. */
+int   rsx_dlss_overlay_target(struct ID3D12GraphicsCommandList* cl, size_t* rtv);
 
 #ifdef __cplusplus
 }

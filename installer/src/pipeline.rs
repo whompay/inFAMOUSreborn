@@ -6,6 +6,7 @@ use crate::diff;
 use crate::game;
 use crate::hash;
 use crate::lock::{Entry, Lock, State};
+use crate::manifest::Edition;
 use crate::manifest::{Manifest, Step};
 use crate::util::{self, Ctx, Result};
 use std::collections::BTreeSet;
@@ -117,8 +118,14 @@ pub fn link_game(ws_root: &Path, link_name: &str, game_root: &Path) -> Result<()
     ));
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        // Always in quotes: cmd takes `&`, `^`, `,` and `;` in a folder name for its own signs.
         let mut c = Command::new("cmd");
-        c.arg("/c").arg("mklink").arg("/J").arg(&dst).arg(&target);
+        c.raw_arg(format!(
+            "/s /c \"mklink /J \"{}\" \"{}\"\"",
+            dst.display(),
+            target.display()
+        ));
         c.stdout(std::process::Stdio::null());
         util::run(&mut c).ctx(|| "creating the game folder junction")?;
     }
@@ -173,13 +180,15 @@ fn run_builtin(name: &str, args: &[String]) -> Result<()> {
     }
 }
 
-fn run_one(step: &Step, vars: &Vars, root: &Path) -> Result<()> {
+fn run_one(step: &Step, vars: &Vars, root: &Path, ed: &Edition) -> Result<()> {
     for d in &step.mkdirs {
         let d = vars.expand(d)?;
         fs::create_dir_all(&d).ctx(|| format!("creating {d}"))?;
     }
     if let Some(b) = &step.builtin {
-        return run_builtin(b, &vars.expand_all(&step.args)?);
+        let other = ed.step_args.iter().find(|(id, _)| *id == step.id);
+        let args = other.map(|(_, a)| a).unwrap_or(&step.args);
+        return run_builtin(b, &vars.expand_all(args)?);
     }
     let argv = vars.expand_all(&step.run)?;
     let mut cmd = Command::new(&argv[0]);
@@ -192,7 +201,7 @@ fn run_one(step: &Step, vars: &Vars, root: &Path) -> Result<()> {
     cmd.env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONDONTWRITEBYTECODE", "1");
-    for (k, v) in &step.env {
+    for (k, v) in step.env.iter().chain(&ed.step_env) {
         cmd.env(k, vars.expand(v)?);
     }
     util::run(&mut cmd)
@@ -202,6 +211,7 @@ fn run_one(step: &Step, vars: &Vars, root: &Path) -> Result<()> {
 /// has to run; from then on everything after it runs too. Returns the optional steps that failed.
 pub fn run_steps(
     m: &Manifest,
+    ed: &Edition,
     root: &Path,
     vars: &Vars,
     eboot_sha: &str,
@@ -232,7 +242,7 @@ pub fn run_steps(
             util::info(note);
         }
         let res = match &step.for_each {
-            None => run_one(step, vars, root),
+            None => run_one(step, vars, root, ed),
             Some(pat) => {
                 let pat = vars.expand(pat)?;
                 let rel = util::rel_slash(root, Path::new(&pat)).unwrap_or(pat.replace('\\', "/"));
@@ -244,7 +254,7 @@ pub fn run_steps(
                     for f in files {
                         let mut v = vars.clone();
                         v.set_path("file", &util::join_slash(root, &f));
-                        if let Err(e) = run_one(step, &v, root) {
+                        if let Err(e) = run_one(step, &v, root, ed) {
                             r = Err(e);
                             break;
                         }
@@ -412,6 +422,7 @@ pub fn build_patch_set(
     fresh: &Path,
     root: &Path,
     installer_dir: &Path,
+    lock_name: &str,
     eboot_sha: &str,
 ) -> Result<Vec<Finding>> {
     let mut base_files = util::select_files(fresh, &m.gen_include, &m.gen_exclude, SKIP_DIRS)?;
@@ -517,7 +528,7 @@ pub fn build_patch_set(
             });
         }
     }
-    lock.save(&installer_dir.join("generated.lock"))?;
+    lock.save(&installer_dir.join(lock_name))?;
     util::heading("Patch set written");
     util::info(&format!(
         "{same} identical, {patched} patched, {created} created by patch, {removed} removed"
@@ -584,10 +595,7 @@ pub fn forbidden(m: &Manifest, files: &[String]) -> Vec<String> {
 }
 
 pub fn export_tree(m: &Manifest, root: &Path, out: &Path) -> Result<(usize, u64)> {
-    let mut skip = Vec::new();
-    if let Some(l) = &m.link_name {
-        skip.push(l.clone());
-    }
+    let mut skip = m.link_names();
     if let Some(r) = util::rel_slash(&util::absolute(root), &util::absolute(out)) {
         skip.push(r);
     }

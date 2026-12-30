@@ -51,6 +51,16 @@ impl Remote {
     }
 }
 
+/// A public repository that is not ours (sdk.rs): never sent the player's token.
+pub(crate) fn public_remote(repo: &str) -> Remote {
+    Remote {
+        repo: repo.into(),
+        branch: String::new(),
+        path: String::new(),
+        token: None,
+    }
+}
+
 /// "owner/name", also accepting a pasted https://github.com/owner/name(.git) URL.
 fn normalize_repo(r: &str) -> Result<String> {
     let mut s = r.trim().trim_end_matches('/').to_string();
@@ -83,7 +93,12 @@ fn normalize_repo(r: &str) -> Result<String> {
 // HTTP (curl)
 // ---------------------------------------------------------------------------------------------
 
-fn curl_cmd(remote: &Remote, url: &str, accept: Option<&str>, trusted_redirect: bool) -> Command {
+pub(crate) fn curl_cmd(
+    remote: &Remote,
+    url: &str,
+    accept: Option<&str>,
+    trusted_redirect: bool,
+) -> Command {
     let prog = if cfg!(windows) {
         // The real curl.exe, never a PowerShell alias; it ships in System32 since Windows 10 1803.
         let sys = std::env::var("SystemRoot")
@@ -128,7 +143,7 @@ fn curl_cmd(remote: &Remote, url: &str, accept: Option<&str>, trusted_redirect: 
     c
 }
 
-fn http_err(url: &str, stderr: &[u8]) -> Error {
+pub(crate) fn http_err(url: &str, stderr: &[u8]) -> Error {
     let msg = String::from_utf8_lossy(stderr).trim().to_string();
     let hint = if msg.contains("404") {
         " (repository, branch or file not found -- a private repository needs GITHUB_TOKEN)"
@@ -183,7 +198,7 @@ fn api_base() -> String {
         .trim_end_matches('/')
         .to_string()
 }
-fn raw_base() -> String {
+pub(crate) fn raw_base() -> String {
     std::env::var("INFAMOUS_UPDATE_RAW")
         .ok()
         .filter(|s| !s.is_empty())
@@ -193,7 +208,7 @@ fn raw_base() -> String {
 }
 
 /// Percent-encode a repository path for a URL (keeps '/').
-fn url_path(p: &str) -> String {
+pub(crate) fn url_path(p: &str) -> String {
     let mut s = String::new();
     for b in p.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
@@ -482,6 +497,15 @@ pub fn record_installed(root: &Path, files: &[String]) -> Result<()> {
     save_state(root, &commit, &all)
 }
 
+/// The files this folder should have, and whether an update from GitHub was the last to write them.
+pub fn installed_files(root: &Path) -> (Vec<String>, bool) {
+    let st = UpdateState::load(root);
+    let github = st
+        .commit
+        .is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
+    (st.files, github)
+}
+
 fn save_state(root: &Path, commit: &str, files: &[String]) -> Result<()> {
     let mut s = format!("# Written by `infamous-installer update`.\ncommit {commit}\n");
     for f in files {
@@ -490,7 +514,7 @@ fn save_state(root: &Path, commit: &str, files: &[String]) -> Result<()> {
     util::write_file(&state_path(root), s.as_bytes())
 }
 
-fn blob_sha(data: &[u8]) -> String {
+pub(crate) fn blob_sha(data: &[u8]) -> String {
     let mut buf = format!("blob {}\0", data.len()).into_bytes();
     buf.extend_from_slice(data);
     hash::hex(&hash::sha1(&buf))
@@ -549,10 +573,8 @@ fn protected(m: &Manifest, p: &str) -> bool {
     if [".installer", ".git", ".github"].contains(&top) {
         return true;
     }
-    if let Some(link) = &m.link_name {
-        if top == link.to_ascii_lowercase() {
-            return true;
-        }
+    if m.link_names().iter().any(|l| top == l.to_ascii_lowercase()) {
+        return true;
     }
     // The binaries the setup program places next to the tree (not in the repository).
     l == "installer/infamous-installer.exe"
@@ -949,10 +971,7 @@ mod manifest_tests {
     #[test]
     fn shipped_manifest_has_update_section() {
         let m = shipped_manifest();
-        assert_eq!(
-            m.update_repo.as_deref(),
-            Some("whompay/inFAMOUSreborn")
-        );
+        assert_eq!(m.update_repo.as_deref(), Some("whompay/inFAMOUSreborn"));
         assert_eq!(m.update_branch, "main");
         assert_eq!(m.update_path, "");
         for binary in [
@@ -986,9 +1005,9 @@ mod manifest_tests {
             .build_configure
             .iter()
             .any(|arg| arg.starts_with("-DPORT_PGO_PROFILE=")
-                && arg.ends_with("pgo/performance-r16.profdata")));
+                && arg.ends_with("pgo/performance-r20.profdata")));
         assert!(
-            crate::util::any_match(&m.export_keep, "installer/pgo/performance-r16.profdata"),
+            crate::util::any_match(&m.export_keep, "installer/pgo/performance-r20.profdata"),
             "PGO profile must be published"
         );
     }

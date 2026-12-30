@@ -27,6 +27,24 @@ eboot_sha256 = ["095d851432f3b55179cd725b46838ffedb3e5eb9f73889e52b6f11f3d3f494f
 # The port's tools (and run.cmd) look for the game at ../<this name>. The installer links the
 # player's dump there (a directory junction on Windows), wherever it really is.
 link_name = "Infamous (Europe) (Fr,De,Es,It,Nl)"
+name = "European release"
+
+# Other releases of the game. Everything above and below is written for the European one; an edition only names what
+# is different. (Launchers from before 2026-12-26 skip these tables and go on working with the European release.)
+[[edition]]
+name = "US release"
+title_ids = ["BCUS98119"]
+eboot_sha256 = ["4f2db3fb7c76fbb4f80cbc8445cf0ea1570a664996a7787e690efcc1a39befb4"]
+link_name = "Infamous (USA)"
+# What the pipeline must produce from this release (the European one: generated.lock).
+lock = "generated-us.lock"
+# Added to the environment of every step: the address map of this release's program, where its policy module is, how
+# much earlier its SPU programs sit in the file (they are the same ones and get the same names), and where its data is.
+step_env = { PORT_REGION_MAP = "{port}/tools/region_us.json", PS3_PM_OFFSET = "0x68C880", SPU_IMAGE_SHIFT = "0x500", PORT_GAME_USRDIR = "{usrdir}" }
+# Steps with other arguments here.
+step_args = { pm-carve = ["{elf}", "0x68C880", "0x2D80", "{port}/spu-images/pm_wwsjob.raw"] }
+# Added to the CMake configure command.
+configure = ["-DPORT_REGION=US"]
 
 [layout]
 port = "infamous-recomp"
@@ -40,6 +58,8 @@ packages = ["numpy", "Pillow"]
 
 # Files produced from the game. They are never published; the pipeline below regenerates them
 # on the player's machine and installer/patches/ turns them into the port's maintained versions.
+# A new hand-written file must NOT go under infamous-recomp/spu/: the updater of an older version decides with its own
+# copy of this list, takes the file for a generated one and leaves it out. Put it into infamous-recomp/ and include it.
 [generated]
 include = [
   "infamous-recomp/recompiled/",
@@ -49,6 +69,8 @@ include = [
   "infamous-recomp/assets/ui_font_preview.png",
   "infamous-recomp/assets/kbm_icons.bin",
   "infamous-recomp/assets/kbm_prompts.bin",
+  "infamous-recomp/assets/pad_icons.bin",
+  "infamous-recomp/assets/map_icons.bin",
   "infamous-recomp/assets/font_icons_l0.bin",
 ]
 exclude = [
@@ -123,6 +145,8 @@ loose = [
   "infamous-recomp/assets/font_icons_l0.bin",
   "infamous-recomp/assets/kbm_icons.bin",
   "infamous-recomp/assets/kbm_prompts.bin",
+  "infamous-recomp/assets/pad_icons.bin",
+  "infamous-recomp/assets/map_icons.bin",
 ]
 # Small files whose patch may legitimately replace most of the content (no game code in them).
 full_patch_ok = [
@@ -260,6 +284,24 @@ optional = true
 outputs = ["infamous-recomp/assets/kbm_icons.bin"]
 
 [[step]]
+id = "pad-icons"
+title = "Controller button icons"
+note = "Draws this version's own button icons for seven controllers. Takes about a minute."
+cwd = "{port}/tools"
+run = ["{python}", "make_pad_icons.py"]
+optional = true
+outputs = ["infamous-recomp/assets/pad_icons.bin"]
+
+[[step]]
+id = "map-icons"
+title = "Map icons"
+note = "Draws this version's own sharper symbols for the map and minimap."
+cwd = "{port}/tools"
+run = ["{python}", "make_map_icons.py"]
+optional = true
+outputs = ["infamous-recomp/assets/map_icons.bin"]
+
+[[step]]
 id = "kbm-prompts-xpp"
 title = "HUD prompt textures: unpack core.xpp"
 run = ["{python}", "{port}/tools/psarc.py", "{usrdir}/cache/psarc/install1/infamous1.psarc_s", "extract", "core.xpp", "{work}/xpp"]
@@ -288,12 +330,13 @@ configure = ["{cmake}", "-S", "{port}", "-B", "{port}/build-install", "-G", "Nin
              "-DPORT_PPU_MEMLEAN=ALL",
              # PGO profile written by LLVM 19 (Visual Studio 2022's clang-cl). CMakeLists.txt probes the
              # compiler with it at configure time and builds without PGO if it cannot read the profile.
-             "-DPORT_PGO=USE", "-DPORT_PGO_PROFILE={installer}/pgo/performance-r16.profdata",
+             "-DPORT_PGO=USE", "-DPORT_PGO_PROFILE={installer}/pgo/performance-r20.profdata",
              "-DPORT_PGO_BASENAMES=ON",
              "-DPORT_LTO=ON", "-DPORT_SPU_MERGE=ON",
              "-DPORT_PPU_VR=ALL", "-DPORT_PPU_MEMLEAN_LIST={port}/tools/v300_mem_all.txt",
              "-DPORT_REQUIRE_SDL3=ON",
              "-DPORT_SCRUB_PRIVATE=ON",
+             "-DPORT_REGION=EU",
              "-DPS3RECOMP_DIR={toolkit}",
              "-DPython3_EXECUTABLE={python}"]
 compile = ["{cmake}", "--build", "{port}/build-install", "--parallel", "{build_jobs}"]
@@ -318,7 +361,7 @@ stdout = "play.out.log"
 stderr = "play.err.log"
 # The in-game Settings menu (pause menu > Settings, settings.ini) still overrides vsync, frame cap, resolution etc.
 # F10 opens the in-game trainer (TRAINER=0 turns it off).
-env = { RD_SPU_INTERP = "1", INFAMOUS_BINK_COMPLETION = "1", PS3_VERBOSE = "0", MSGDIALOG_NATIVE = "1", SAVEDATA_NATIVE_UI = "1", PS3_FAST_HOST = "1", PS3_FAST_RUNTIME = "1", PS3_PCORE = "1", PS3_SPURS_PCORE = "1", SPURS_PAR_SPUS = "0", SPURS_LANE_OVERCOMMIT = "1", SPURS_SEQ_LANES = "1", SPURS_PAR_LANES = "0,1,2,5,6,7,8,9,10,11,12,13,14", SPURS_WKL_SOLO = "0,4,8,9", SPURS_PAR_KICK = "1", SPURS_SPIN_US = "500", SPURS_IDLE_WAIT_US = "250", PS3_SHORT_SLEEP_SPIN = "1", VTX_ASYNC = "3", VTX_ASYNC_MIN = "64", RF_ASYNC = "1", VCACHE = "1", VC_ASYNC = "1", SRV_ALIAS = "1", FP_BINDING_META = "1", SHADOWS = "1", SHADOW_LIT = "0", SHADOW_SKIP = "0", PERF = "0", SPURS_PMTIME = "0", AUDIO_RATE = "1", AUDIO_AHEAD_BLOCKS = "16", AUDIO_PREPAD = "16", AUDIO_ELASTIC_US = "80000", SPURS_KICK = "0", TASKWAIT_BOOST = "0", SPU_REGCACHE = "1", GCM_REF_GAP_AB_US = "200", PS3_MAIN_CORE = "1", PS3_FIFO_CORE = "1", ANIM_LOD = "0", ANIM_LOD_MAX = "0x70", SPU_DMA_FAST = "1", ACCUM_FLIP_MAX = "8", FRAME_SPLIT = "1", FRAME_STALL_MS = "250", FRAME_STALL_FLIPS = "3", FRAMESIG = "0", BLACK_PROBE = "8", BLACK_CAP = "0", VRAM_DMA_LOG = "0", LWCOND_PER_OBJ = "1", LWCOND_AB = "8", SPURS_WKL_LIFECYCLE = "1", SPURS_WKL_ADD_FRESH = "1", PS3_AB_N = "2", SPURS_LANE_SPIN_US = "200", PS3_ICALL_FAST = "1", PS3_LWM_FAST = "1", PS3_HLE_CACHE = "1", SPURS_SOLO_AB = "8,9", SPURS_LANE_CHAIN = "1", SPURS_LANE_CHAIN_US = "2000", SPURS_PCORE_WIDS = "1,6", SPU_INTERP_FAST = "1", SPU_WRCH_FAST = "1", LANEPROF_SAMPLE = "8", PS3_LWM_FAIR = "1", FREEZE_DUMP = "0", AUDIO_THREAD_BOOST = "1", AUDIO_HOLE_DUMPS = "0", AUDIO_SENTINEL = "1", AUDIO_STALL_MAX = "24", AUDIO_PLC = "1", AUDIO_PLC_MODE = "3", AUDIO_STRETCH = "0", AUDIO_STRETCH_MAX = "1.5", TEX_MIPS = "1", LOD_SKY_ONLY = "2", SHADOW_RP = "1", INFAMOUS_SIM_TRACE = "0", SPU_TASK_STATS = "0", FIOS_TRACE = "0", SPU_TASK_PCORE = "0", SPU_TASK_FASTWAKE = "1", SPURS_EF_SPIN_US = "500", SPURS_INST1_PCORE = "1", SPURS_INST1_HOT = "1", PS3_AUDIO_CORE = "1", FRAMEREC = "0", FS_READ_DELAY_MS = "0", SPU_TASK_HOT_US = "0", FIOSREQ = "0", FIOS_HLE = "1", ICALLTL = "0", SPURS_STALL_MODE = "4", SPURS_STALL_HARD_MS = "10000", SPU_LL_SLEEP_MS = "4", SPURS_PCORE_WIDS_B = "-", SPURS_PCORE_B_PHASE = "99", PCORE_UNPIN_PHASE = "99", TASKWAIT_W16_WID = "2", SPURS_HOT_WIDS = "2,6,9", SPURS_HOT_POLL_US = "40", PAD_KBM = "1", PAD_MOUSE_SENS = "6", PAD_MOUSE_DIRECT = "1", PAD_MOUSE_SPEED = "450", PAD_MOUSE_MAX = "8", CELL_PROBE = "0", PAD_MOUSE_LINEAR = "1", PAD_MOUSE_NOSPRING = "1", PAD_MOUSE_RAWTURN = "1", PAD_RAWINPUT = "1", SPU_DIRECT_TAIL = "1", RES_SCALE = "3", SAMP_BORDER = "1", INFAMOUS_FPS_CAP_KEY = "1", LWCOND_SITE_POLL = "524824:16", SPU_FAST_HALT = "1", SPU_FAST_IRQJMP = "1", SPU_IB_FAST = "1", SPU_DRAIN_FASTRET = "1", SPU_OVL_FILTER = "1", SPU_PLUG_XFER = "1", SPU_PLUG_MEMO = "1", ZCONV_STENCIL = "1", SAMP_PACK = "1", FEEDBACK_RUN = "1000", FEEDBACK_RUN_ANYFP = "1", GCM_PUMP_EARLY = "1", LOD_SKY_START_OFF = "1", LOD_DIST_SCALE = "1", PS3_TELEM = "0", PS3_PROF_MAIN = "0", PS3_PROF_MAIN_ONLY = "0", LANEPROF = "0", LANECONC = "0", PAD_MOUSE_DIAG = "0", GPUPROF = "0", BJDIAG = "0", PS3_AB_SEC = "30", PS3_AB = "0", BJDUMP = "0", HLESTAT = "0", PRESENT_VSYNC = "0", UI_FPS_CAP = "0", TASKWAIT_EVENT = "0", TASKWAIT_ADAPT = "0", TEX_COLD_REUSE = "1", TEX_ASSOC = "1", TEX_CSUM_MLP = "1", FLIP_FIFO_BOUNDARY = "1", ADAPT_LOD = "0", LOD_SHADOW_ORIG = "1", SHC_PACK = "1", PSO_LIB = "1", SRV_ALIAS_ASSOC = "1", SRV_ALIAS_ASSOC_BIT = "0", GCM_FIFO_DIRECT = "1", GCM_INDEX_SETUP = "1", PS3_AB_SEQ = "0,0", RF_CORE = "1", RF_TRIPLE = "1", RF_EARLY = "1", V221A_PLACE = "1", LOD_CLASS_SCALE = "1.5", PAD_MOUSE_LSTICK = "1", PAD_MOUSE_LSTICK_GAIN = "1.0", GLASS_NEEDS_BACKING = "2", FPR_FAST = "1", TC_VEC = "1", IDX_PF = "1", LOG_ASYNC = "1", TEXCS = "1", TEXCS_EARLY = "1", V246C_DMAPF = "3", CHUNK_PAR = "1", SPU_NATIVE = "1" }
+env = { RD_SPU_INTERP = "1", INFAMOUS_BINK_COMPLETION = "1", PS3_VERBOSE = "0", MSGDIALOG_NATIVE = "1", SAVEDATA_NATIVE_UI = "1", PS3_FAST_HOST = "1", PS3_FAST_RUNTIME = "1", PS3_PCORE = "1", PS3_SPURS_PCORE = "1", SPURS_PAR_SPUS = "0", SPURS_LANE_OVERCOMMIT = "1", SPURS_SEQ_LANES = "1", SPURS_PAR_LANES = "0,1,2,5,6,7,8,9,10,11,12,13,14", SPURS_WKL_SOLO = "0,4,8,9", SPURS_PAR_KICK = "1", SPURS_SPIN_US = "500", SPURS_IDLE_WAIT_US = "250", PS3_SHORT_SLEEP_SPIN = "1", VTX_ASYNC = "3", VTX_ASYNC_MIN = "64", RF_ASYNC = "1", VCACHE = "1", VC_ASYNC = "1", SRV_ALIAS = "1", FP_BINDING_META = "1", SHADOWS = "1", SHADOW_LIT = "0", SHADOW_SKIP = "0", PERF = "0", SPURS_PMTIME = "0", AUDIO_RATE = "1", AUDIO_AHEAD_BLOCKS = "16", AUDIO_PREPAD = "16", AUDIO_ELASTIC_US = "80000", SPURS_KICK = "0", TASKWAIT_BOOST = "0", SPU_REGCACHE = "1", GCM_REF_GAP_AB_US = "200", PS3_MAIN_CORE = "1", PS3_FIFO_CORE = "1", ANIM_LOD = "0", ANIM_LOD_MAX = "0x70", SPU_DMA_FAST = "1", ACCUM_FLIP_MAX = "8", FRAME_SPLIT = "1", FRAME_STALL_MS = "250", FRAME_STALL_FLIPS = "3", FRAMESIG = "0", BLACK_PROBE = "8", BLACK_CAP = "0", VRAM_DMA_LOG = "0", LWCOND_PER_OBJ = "1", LWCOND_AB = "8", SPURS_WKL_LIFECYCLE = "1", SPURS_WKL_ADD_FRESH = "1", PS3_AB_N = "2", SPURS_LANE_SPIN_US = "200", PS3_ICALL_FAST = "1", PS3_LWM_FAST = "1", PS3_HLE_CACHE = "1", SPURS_SOLO_AB = "8,9", SPURS_LANE_CHAIN = "1", SPURS_LANE_CHAIN_US = "2000", SPURS_PCORE_WIDS = "1,6", SPU_INTERP_FAST = "1", SPU_WRCH_FAST = "1", LANEPROF_SAMPLE = "8", PS3_LWM_FAIR = "1", FREEZE_DUMP = "0", AUDIO_THREAD_BOOST = "1", AUDIO_HOLE_DUMPS = "0", AUDIO_SENTINEL = "1", AUDIO_STALL_MAX = "24", AUDIO_PLC = "1", AUDIO_PLC_MODE = "3", AUDIO_STRETCH = "0", AUDIO_STRETCH_MAX = "1.5", TEX_MIPS = "1", LOD_SKY_ONLY = "2", SHADOW_RP = "1", INFAMOUS_SIM_TRACE = "0", SPU_TASK_STATS = "0", FIOS_TRACE = "0", SPU_TASK_PCORE = "0", SPU_TASK_FASTWAKE = "1", SPURS_EF_SPIN_US = "500", SPURS_INST1_PCORE = "1", SPURS_INST1_HOT = "1", PS3_AUDIO_CORE = "1", FRAMEREC = "0", FS_READ_DELAY_MS = "0", SPU_TASK_HOT_US = "0", FIOSREQ = "0", FIOS_HLE = "1", ICALLTL = "0", SPURS_STALL_MODE = "4", SPURS_STALL_HARD_MS = "10000", SPU_LL_SLEEP_MS = "4", SPURS_PCORE_WIDS_B = "-", SPURS_PCORE_B_PHASE = "99", PCORE_UNPIN_PHASE = "99", TASKWAIT_W16_WID = "2", SPURS_HOT_WIDS = "1,2,5,6,7,8,9", SPURS_HOT_POLL_US = "40", PAD_KBM = "1", PAD_MOUSE_SENS = "6", PAD_MOUSE_DIRECT = "1", PAD_MOUSE_SPEED = "450", PAD_MOUSE_MAX = "8", CELL_PROBE = "0", PAD_MOUSE_LINEAR = "1", PAD_MOUSE_NOSPRING = "1", PAD_MOUSE_RAWTURN = "1", PAD_RAWINPUT = "1", SPU_DIRECT_TAIL = "1", RES_SCALE = "3", SAMP_BORDER = "1", INFAMOUS_FPS_CAP_KEY = "1", LWCOND_SITE_POLL = "524824:16", SPU_FAST_HALT = "1", SPU_FAST_IRQJMP = "1", SPU_IB_FAST = "1", SPU_DRAIN_FASTRET = "1", SPU_OVL_FILTER = "1", SPU_PLUG_XFER = "1", SPU_PLUG_MEMO = "1", ZCONV_STENCIL = "1", SAMP_PACK = "1", FEEDBACK_RUN = "1000", FEEDBACK_RUN_ANYFP = "1", GCM_PUMP_EARLY = "1", LOD_SKY_START_OFF = "1", LOD_DIST_SCALE = "1", PS3_TELEM = "0", PS3_PROF_MAIN = "0", PS3_PROF_MAIN_ONLY = "0", LANEPROF = "0", LANECONC = "0", PAD_MOUSE_DIAG = "0", GPUPROF = "0", BJDIAG = "0", PS3_AB_SEC = "30", PS3_AB = "0", BJDUMP = "0", HLESTAT = "0", PRESENT_VSYNC = "0", UI_FPS_CAP = "0", TASKWAIT_EVENT = "0", TASKWAIT_ADAPT = "0", TEX_COLD_REUSE = "1", TEX_ASSOC = "1", TEX_CSUM_MLP = "1", FLIP_FIFO_BOUNDARY = "1", ADAPT_LOD = "0", LOD_SHADOW_ORIG = "1", SHC_PACK = "1", PSO_LIB = "1", SRV_ALIAS_ASSOC = "1", SRV_ALIAS_ASSOC_BIT = "0", GCM_FIFO_DIRECT = "1", GCM_INDEX_SETUP = "1", PS3_AB_SEQ = "0,0", RF_CORE = "1", RF_TRIPLE = "1", RF_EARLY = "1", V221A_PLACE = "1", LOD_CLASS_SCALE = "1.5", PAD_MOUSE_LSTICK = "1", PAD_MOUSE_LSTICK_GAIN = "1.0", GLASS_NEEDS_BACKING = "2", FPR_FAST = "1", TC_VEC = "1", IDX_PF = "1", LOG_ASYNC = "1", TEXCS = "1", TEXCS_EARLY = "1", V246C_DMAPF = "3", CHUNK_PAR = "1", OBJ_MV = "1", SPU_NATIVE = "1" }
 
 # ---------------------------------------------------------------------------------------------
 # export: what is copied into the tree you publish. [generated] files are always left out.
@@ -328,6 +371,7 @@ env = { RD_SPU_INTERP = "1", INFAMOUS_BINK_COMPLETION = "1", PS3_VERBOSE = "0", 
 exclude = [
   # the game itself, and dumps of its memory
   "Infamous (Europe) (Fr,De,Es,It,Nl)/",
+  "Infamous (USA)/",
   "BCES00220_guest_memory_*/",
   "infamous-recomp/memdump/",
   "infamous-recomp/recomp_spu_ls.bin",
@@ -372,7 +416,7 @@ exclude = [
   "installer/launcher-preview.png",
 ]
 keep = [
-  "installer/pgo/performance-r16.profdata",
+  "installer/pgo/performance-r20.profdata",
   # Published for self-update: mapped to installer/infamous-installer.exe and inFamous.exe.
   "installer/bin/infamous-installer.exe", "installer/bin/infamous-launch.exe",
   # only the build files the tree needs ("**/CMakeLists.txt" also pulled in excluded folders that have one)

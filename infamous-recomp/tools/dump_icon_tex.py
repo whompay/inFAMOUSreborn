@@ -1,7 +1,8 @@
 import os, sys, struct
 sys.path.insert(0, 'tools')
 from psarc import Psarc
-ARC = os.path.join('..', 'Infamous (Europe) (Fr,De,Es,It,Nl)', 'PS3_GAME', 'USRDIR', 'cache', 'psarc', 'install1', 'infamous1.psarc_s')
+USR = os.environ.get('PORT_GAME_USRDIR') or os.path.join('..', 'Infamous (Europe) (Fr,De,Es,It,Nl)', 'PS3_GAME', 'USRDIR')
+ARC = os.path.join(USR, 'cache', 'psarc', 'install1', 'infamous1.psarc_s')
 p = Psarc(ARC); d = p.read(p.names.index('/lang_english.xpp'))
 B = 0x164
 oid = 120625

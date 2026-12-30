@@ -78,6 +78,9 @@ CX __m256  cx_bcastss(__m128 a) { const __m128 v = _mm_shuffle_ps(a, a, 0); retu
 CX __m256  cx_bcast_ss(const float* p) { return cx_set1_ps(*p); }
 CX __m256  cx_castsi_ps(__m256i a) { return (__m256)a; }
 CX __m256i cx_castps_si(__m256 a) { return (__m256i)a; }
+CX __m256  cx_castpd_ps(__m256d a) { return (__m256)a; }
+CX __m256d cx_castps_pd(__m256 a) { return (__m256d)a; }
+CX __m256d cx_permute4x64_pd(__m256d a, int m) { __m256d r; for (int i = 0; i < 4; i++) r[i] = a[(m >> (2 * i)) & 3]; return r; }
 CX __m256  cx_cast128(__m128 a) { return cx_j(a, _mm_setzero_ps()); }        /* the upper half is undefined in the original: 0 */
 CX __m256i cx_cast128i(__m128i a) { return cx_ji(a, _mm_setzero_si128()); }
 CX float   cx_cvtss(__m256 a) { return a[0]; }
@@ -108,6 +111,8 @@ CX __m256  cx_blendv_ps(__m256 a, __m256 b, __m256 m) { return cx_j(_mm_blendv_p
 CX __m256i cx_blendv_epi8(__m256i a, __m256i b, __m256i m) { return cx_ji(_mm_blendv_epi8(cx_loi(a), cx_loi(b), cx_loi(m)), _mm_blendv_epi8(cx_hii(a), cx_hii(b), cx_hii(m))); }
 CX __m256  cx_gather_ps(const float* p, __m256i i, int s) { __m256 r; const char* q = (const char*)p; int n[8]; cx_storeu_si(n, i);
     for (int k = 0; k < 8; k++) { float f; memcpy(&f, q + (long long)n[k] * s, 4); r[k] = f; } return r; }
+CX __m256  cx_mask_gather_ps(__m256 r, const float* p, __m256i i, __m256 k, int s) { const char* q = (const char*)p; int n[8]; cx_storeu_si(n, i);   /* reads only where the top bit of k is set */
+    const int m = _mm_movemask_ps(cx_lo(k)) | _mm_movemask_ps(cx_hi(k)) << 4; for (int j = 0; j < 8; j++) if (m >> j & 1) { float f; memcpy(&f, q + (long long)n[j] * s, 4); r[j] = f; } return r; }
 CX __m256i cx_gather_epi32(const int* p, __m256i i, int s) { return (__m256i)cx_gather_ps((const float*)p, i, s); }
 
 /* ---- compare, mask ---- */
@@ -303,6 +308,9 @@ CX unsigned long long cx_tzcnt64(unsigned long long x) { return x ? (unsigned lo
 #define _mm256_broadcast_ss cx_bcast_ss
 #define _mm256_castsi256_ps cx_castsi_ps
 #define _mm256_castps_si256 cx_castps_si
+#define _mm256_castpd_ps cx_castpd_ps
+#define _mm256_castps_pd cx_castps_pd
+#define _mm256_permute4x64_pd cx_permute4x64_pd
 #define _mm256_castps256_ps128 cx_lo
 #define _mm256_castsi256_si128 cx_loi
 #define _mm256_castps128_ps256 cx_cast128
@@ -316,6 +324,7 @@ CX unsigned long long cx_tzcnt64(unsigned long long x) { return x ? (unsigned lo
 #define _mm256_permutevar8x32_epi32 cx_permutevar8x32
 #define _mm256_permutevar8x32_ps cx_permutevar8x32f
 #define _mm256_i32gather_ps cx_gather_ps
+#define _mm256_mask_i32gather_ps cx_mask_gather_ps
 #define _mm256_i32gather_epi32 cx_gather_epi32
 #define _mm256_testz_si256 cx_testz
 #endif

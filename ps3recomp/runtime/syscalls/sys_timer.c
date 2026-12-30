@@ -2,6 +2,7 @@
  * ps3recomp - Timer and time syscalls (implementation)
  */
 
+#include "ps3emu/region_addr.h"
 #include "sys_timer.h"
 #include "sys_event.h"
 #include "../memory/vm.h"
@@ -147,10 +148,10 @@ int64_t sys_timer_usleep(ppu_context* ctx)
     uint64_t usec = LV2_ARG_U64(ctx, 0);
 #ifdef _WIN32
     { static int s_cw = -1; if (s_cw) { if (s_cw < 0) s_cw = getenv("CNTW") ? 1 : 0;   /* CNTW=1: cellSpurs.c ps3_cntw_usleep */
-        if (s_cw && (uint32_t)ctx->lr == 0x116824u && ctx->thread_id == 1) { extern void ps3_cntw_usleep(ppu_context*); ps3_cntw_usleep(ctx); } } }
+        if (s_cw && (uint32_t)ctx->lr == PGM(0x116824u) && ctx->thread_id == 1) { extern void ps3_cntw_usleep(ppu_context*); ps3_cntw_usleep(ctx); } } }
     { static int s_pd = -1; if (s_pd) { if (s_pd < 0) s_pd = getenv("PIPEDBG") ? 1 : 0;   /* PIPEDBG=1: cellGcmSys.c ps3_pipedbg_usleep */
-        if (s_pd && (uint32_t)ctx->lr == 0x116824u && ctx->thread_id == 1) { extern void ps3_pipedbg_usleep(ppu_context*); ps3_pipedbg_usleep(ctx); } } }
-    if ((uint32_t)ctx->lr == 0x116824u && ctx->thread_id == 1) { extern void ps3_pipe_bufwait(ppu_context*); ps3_pipe_bufwait(ctx); }   /* PIPE: buffer-full wait -> send the deferred frame (ppu_recomp_000.cpp) */
+        if (s_pd && (uint32_t)ctx->lr == PGM(0x116824u) && ctx->thread_id == 1) { extern void ps3_pipedbg_usleep(ppu_context*); ps3_pipedbg_usleep(ctx); } } }
+    if ((uint32_t)ctx->lr == PGM(0x116824u) && ctx->thread_id == 1) { extern void ps3_pipe_bufwait(ppu_context*); ps3_pipe_bufwait(ctx); }   /* PIPE: buffer-full wait -> send the deferred frame (ppu_recomp_000.cpp) */
 #endif
 #ifdef _WIN32
     if (s_sring_on != 0) {

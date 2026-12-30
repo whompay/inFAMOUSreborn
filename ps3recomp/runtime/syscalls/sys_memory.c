@@ -3,6 +3,7 @@
  */
 
 #include "sys_memory.h"
+extern void spu_vm_pages_committed(uint32_t addr, uint64_t size);   /* spu_vm_pagemap.c: the job lanes know these pages at once */
 #include <stdio.h>
 #include <string.h>
 
@@ -25,7 +26,7 @@ uint32_t g_sys_mem_bump_ptr = 0;
  * against an RPCS3 boot log of Yakuza: Dead Souls); the window is outside
  * the pre-committed main region, so pages are committed on demand. */
 #define SYS_MEM_ALLOC_BASE  0x40000000u
-#define SYS_MEM_ALLOC_END   0x50000000u
+#define SYS_MEM_ALLOC_END   0x4E000000u   /* 224 MB, a title can have 213. local: above it is the port's own: 0x4E000000 rsx_gfxset.h (VIS_POOL), 0x4E800000 main_cmds.h (CMDBUF) */
 
 static uint32_t s_total_allocated = 0;
 
@@ -124,6 +125,7 @@ int64_t sys_memory_allocate(ppu_context* ctx)
         a->active = 0;
         return (int64_t)(int32_t)CELL_ENOMEM;
     }
+    spu_vm_pages_committed(alloc_addr, size);
 
     fprintf(stderr, "[sys_memory] allocate -> 0x%08X\n", alloc_addr);
 
@@ -330,7 +332,7 @@ int64_t sys_mmapper_allocate_address(ppu_context* ctx)
     bump_unlock();
 
     /* Commit the reserved region */
-    vm_commit(alloc_addr, size);
+    if (vm_commit(alloc_addr, size) == CELL_OK) spu_vm_pages_committed(alloc_addr, size);
 
     if (addr_out != 0) {
         write_be32(addr_out, alloc_addr);
@@ -432,7 +434,7 @@ int64_t sys_mmapper_allocate_memory(ppu_context* ctx)
     g_sys_mem_bump_ptr += size;
     bump_unlock();
 
-    vm_commit(addr, size);
+    if (vm_commit(addr, size) == CELL_OK) spu_vm_pages_committed(addr, size);
 
     if (addr_out != 0)
         write_be32(addr_out, addr);
@@ -481,6 +483,7 @@ int64_t sys_mmapper_map_shared_memory(ppu_context* ctx)
     int32_t rc = vm_commit(addr, s->size);
     if (rc != CELL_OK)
         return (int64_t)(int32_t)rc;
+    spu_vm_pages_committed(addr, s->size);
 
     s->addr = addr;
     memset(vm_to_host(addr), 0, s->size);

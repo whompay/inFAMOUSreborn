@@ -28,12 +28,30 @@ pub struct Step {
     pub note: Option<String>,
 }
 
+/// One release of the game. The first one is `[game]` itself (the release the port is written for); each
+/// `[[edition]]` table describes another one by what is different.
 #[derive(Debug, Clone)]
-pub struct Manifest {
-    pub game_title: String,
+pub struct Edition {
+    /// "US release"
+    pub name: String,
     pub title_ids: Vec<String>,
     pub eboot_sha256: Vec<String>,
     pub link_name: Option<String>,
+    /// What the pipeline must produce from it, in `installer/`.
+    pub lock: String,
+    /// Added to the environment of every step.
+    pub step_env: Vec<(String, String)>,
+    /// step id -> its arguments here
+    pub step_args: Vec<(String, Vec<String>)>,
+    /// Added to the configure command.
+    pub configure: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    pub game_title: String,
+    /// Never empty; the first one is the default.
+    pub editions: Vec<Edition>,
 
     pub port: String,
     pub toolkit: String,
@@ -130,8 +148,8 @@ fn list(t: &Table, sect: &str, key: &str) -> Result<Vec<String>> {
     }
 }
 
-fn env(t: &Table, sect: &str) -> Result<Vec<(String, String)>> {
-    match t.get("env") {
+fn env(t: &Table, sect: &str, key: &str) -> Result<Vec<(String, String)>> {
+    match t.get(key) {
         None => Ok(Vec::new()),
         Some(Value::Table(e)) => {
             e.0.iter()
@@ -139,11 +157,11 @@ fn env(t: &Table, sect: &str) -> Result<Vec<(String, String)>> {
                     Value::Str(x) => Ok((k.clone(), x.clone())),
                     Value::Int(i) => Ok((k.clone(), i.to_string())),
                     Value::Bool(b) => Ok((k.clone(), if *b { "1".into() } else { "0".into() })),
-                    _ => Err(Error(format!("{sect}.env.{k} must be a string"))),
+                    _ => Err(Error(format!("{sect}.{key}.{k} must be a string"))),
                 })
                 .collect()
         }
-        Some(_) => Err(Error(format!("{sect}.env must be an inline table"))),
+        Some(_) => Err(Error(format!("{sect}.{key} must be an inline table"))),
     }
 }
 
@@ -153,6 +171,47 @@ fn boolean(t: &Table, sect: &str, key: &str) -> Result<bool> {
         Some(Value::Bool(b)) => Ok(*b),
         Some(_) => Err(Error(format!("{sect}.{key} must be true or false"))),
     }
+}
+
+const EDITION_KEYS: [&str; 8] = [
+    "name",
+    "title_ids",
+    "eboot_sha256",
+    "link_name",
+    "lock",
+    "step_env",
+    "step_args",
+    "configure",
+];
+
+fn edition(t: &Table, sect: &str, lock: Option<&str>) -> Result<Edition> {
+    let mut step_args = Vec::new();
+    match t.get("step_args") {
+        None => {}
+        Some(Value::Table(a)) => {
+            for k in a.keys() {
+                step_args.push((k.to_string(), list(a, sect, k)?));
+            }
+        }
+        Some(_) => crate::bail!("{sect}.step_args must be an inline table"),
+    }
+    Ok(Edition {
+        name: opt_s(t, sect, "name")?.unwrap_or_default(),
+        title_ids: list(t, sect, "title_ids")?,
+        eboot_sha256: list(t, sect, "eboot_sha256")?
+            .into_iter()
+            .map(|x| x.to_ascii_lowercase())
+            .collect(),
+        link_name: opt_s(t, sect, "link_name")?,
+        lock: match (opt_s(t, sect, "lock")?, lock) {
+            (Some(l), _) => l,
+            (None, Some(l)) => l.to_string(),
+            (None, None) => crate::bail!("missing {sect}.lock"),
+        },
+        step_env: env(t, sect, "step_env")?,
+        step_args,
+        configure: list(t, sect, "configure")?,
+    })
 }
 
 impl Manifest {
@@ -215,7 +274,7 @@ impl Manifest {
                         args: list(t, &sect, "args")?,
                         for_each: opt_s(t, &sect, "for_each")?,
                         cwd: opt_s(t, &sect, "cwd")?,
-                        env: env(t, &sect)?,
+                        env: env(t, &sect, "env")?,
                         mkdirs: list(t, &sect, "mkdirs")?,
                         optional: boolean(t, &sect, "optional")?,
                         outputs: list(t, &sect, "outputs")?,
@@ -227,17 +286,42 @@ impl Manifest {
             Some(_) => crate::bail!("`step` must be written as [[step]] tables"),
         }
 
+        let mut editions = vec![edition(game, "game", Some("generated.lock"))?];
+        match root.get("edition") {
+            None => {}
+            Some(Value::Arr(a)) => {
+                for (i, v) in a.iter().enumerate() {
+                    let Value::Table(t) = v else {
+                        crate::bail!("[[edition]] #{} is not a table", i + 1)
+                    };
+                    let sect = format!("edition #{}", i + 1);
+                    if let Some(k) = t.keys().find(|k| !EDITION_KEYS.contains(k)) {
+                        crate::bail!("{sect}: unknown key '{k}'");
+                    }
+                    let e = edition(t, &sect, None)?;
+                    if e.title_ids.is_empty() || e.eboot_sha256.is_empty() || e.link_name.is_none()
+                    {
+                        crate::bail!("{sect}: needs title_ids, eboot_sha256 and link_name");
+                    }
+                    if let Some((id, _)) = e
+                        .step_args
+                        .iter()
+                        .find(|(id, _)| steps.iter().all(|s| s.id != *id))
+                    {
+                        crate::bail!("{sect}: step_args names no step '{id}'");
+                    }
+                    editions.push(e);
+                }
+            }
+            Some(_) => crate::bail!("`edition` must be written as [[edition]] tables"),
+        }
+
         let empty = Table::default();
         let export = export.unwrap_or(&empty);
         let update = update.unwrap_or(&empty);
         Ok(Manifest {
             game_title: s(game, "game", "title")?,
-            title_ids: list(game, "game", "title_ids")?,
-            eboot_sha256: list(game, "game", "eboot_sha256")?
-                .into_iter()
-                .map(|x| x.to_ascii_lowercase())
-                .collect(),
-            link_name: opt_s(game, "game", "link_name")?,
+            editions,
             port: s(layout, "layout", "port")?,
             toolkit: s(layout, "layout", "toolkit")?,
             py_min,
@@ -258,7 +342,7 @@ impl Manifest {
             build_log: opt_s(build, "build", "log")?.unwrap_or_else(|| "{port}/build.log".into()),
             launch_name: s(launch, "launch", "name")?,
             launch_cwd: opt_s(launch, "launch", "cwd")?.unwrap_or_else(|| "{port}".into()),
-            launch_env: env(launch, "launch")?,
+            launch_env: env(launch, "launch", "env")?,
             launch_stdout: opt_s(launch, "launch", "stdout")?,
             launch_stderr: opt_s(launch, "launch", "stderr")?,
             export_exclude: list(export, "export", "exclude")?,
@@ -278,6 +362,58 @@ impl Manifest {
         })
     }
 
+    pub fn title_ids(&self) -> Vec<String> {
+        self.editions
+            .iter()
+            .flat_map(|e| e.title_ids.iter().cloned())
+            .collect()
+    }
+
+    /// The release with this title id; the default one if none has it (`--force`).
+    pub fn edition(&self, title_id: &str) -> &Edition {
+        self.editions
+            .iter()
+            .find(|e| e.title_ids.iter().any(|t| t == title_id))
+            .unwrap_or(&self.editions[0])
+    }
+
+    /// The folder names the game can have in a checkout.
+    pub fn link_names(&self) -> Vec<String> {
+        self.editions
+            .iter()
+            .filter_map(|e| e.link_name.clone())
+            .collect()
+    }
+
+    /// "European release (BCES00220, BCES00609) or US release (BCUS98119)"
+    pub fn releases(&self) -> String {
+        self.editions
+            .iter()
+            .map(|e| format!("{} ({})", e.name, e.title_ids.join(", ")))
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
+    /// The game folder in an installation. With more than one there, the one it was last built from.
+    pub fn installed_game(&self, root: &Path) -> Option<std::path::PathBuf> {
+        let built = crate::lock::State::load(&root.join(".installer").join("state")).eboot;
+        let there: Vec<&Edition> = self
+            .editions
+            .iter()
+            .filter(|e| {
+                e.link_name
+                    .as_ref()
+                    .is_some_and(|l| root.join(l).join("PS3_GAME").is_dir())
+            })
+            .collect();
+        there
+            .iter()
+            .find(|e| built.as_ref().is_some_and(|b| e.eboot_sha256.contains(b)))
+            .or(there.first())
+            .and_then(|e| e.link_name.as_ref())
+            .map(|l| root.join(l))
+    }
+
     /// Is this (workspace-relative) file produced from the user's game files?
     pub fn is_loose(&self, rel: &str) -> bool {
         crate::util::any_match(&self.gen_loose, rel)
@@ -286,5 +422,84 @@ impl Manifest {
     pub fn is_generated(&self, rel: &str) -> bool {
         crate::util::any_match(&self.gen_include, rel)
             && !crate::util::any_match(&self.gen_exclude, rel)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shipped() -> Manifest {
+        Manifest::parse(include_str!("../infamous.toml")).unwrap()
+    }
+
+    #[test]
+    fn editions_of_the_shipped_manifest() {
+        let m = shipped();
+        assert_eq!(m.title_ids(), ["BCES00220", "BCES00609", "BCUS98119"]);
+        let eu = m.edition("BCES00220");
+        assert_eq!(eu.lock, "generated.lock");
+        assert!(eu.step_env.is_empty() && eu.step_args.is_empty() && eu.configure.is_empty());
+        let us = m.edition("BCUS98119");
+        assert_eq!(us.lock, "generated-us.lock");
+        assert_ne!(us.link_name, eu.link_name);
+        assert_ne!(us.eboot_sha256, eu.eboot_sha256);
+        // an unknown disc (--force) is treated as the default one
+        assert_eq!(m.edition("BCJS00000").lock, "generated.lock");
+        assert_eq!(
+            m.releases(),
+            "European release (BCES00220, BCES00609) or US release (BCUS98119)"
+        );
+        // the other release's region comes after the default, so CMake takes it
+        assert!(m.build_configure.iter().any(|a| a == "-DPORT_REGION=EU"));
+        assert_eq!(us.configure, ["-DPORT_REGION=US"]);
+    }
+
+    #[test]
+    fn installed_game_is_the_one_built() {
+        let m = shipped();
+        let dir = std::env::temp_dir().join(format!("infamous-editions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(m.installed_game(&dir), None);
+        let put = |e: &Edition| {
+            let p = dir.join(e.link_name.as_ref().unwrap());
+            std::fs::create_dir_all(p.join("PS3_GAME")).unwrap();
+            p
+        };
+        let us = put(&m.editions[1]);
+        assert_eq!(m.installed_game(&dir), Some(us.clone()));
+        let eu = put(&m.editions[0]);
+        assert_eq!(m.installed_game(&dir), Some(eu.clone()));
+        for (e, want) in [(1, &us), (0, &eu)] {
+            let st = crate::lock::State {
+                eboot: Some(m.editions[e].eboot_sha256[0].clone()),
+                ..Default::default()
+            };
+            st.save(&dir.join(".installer").join("state")).unwrap();
+            assert_eq!(m.installed_game(&dir).as_ref(), Some(want));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn edition_mistakes_are_reported() {
+        let src = include_str!("../infamous.toml");
+        for (from, to, want) in [
+            (
+                "lock = \"generated-us.lock\"\n",
+                "",
+                "missing edition #1.lock",
+            ),
+            (
+                "lock = \"generated-us",
+                "lok = \"generated-us",
+                "unknown key 'lok'",
+            ),
+            ("{ pm-carve = ", "{ pm-crave = ", "names no step 'pm-crave'"),
+        ] {
+            let bad = src.replace("\r\n", "\n").replace(from, to);
+            let e = Manifest::parse(&bad).unwrap_err().to_string();
+            assert!(e.contains(want), "{e}");
+        }
     }
 }

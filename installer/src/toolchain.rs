@@ -247,7 +247,7 @@ pub fn detect_build_env() -> Result<BuildEnv> {
     #[cfg(windows)]
     {
         let vs = vs_installation().ctx(|| {
-            "Visual Studio 2022 (or Build Tools) with \"Desktop development with C++\" was not found.\n    \
+            "Visual Studio 2022 or 2026 (or its Build Tools) with \"Desktop development with C++\" was not found.\n    \
              Install Build Tools from https://visualstudio.microsoft.com/downloads/ and select the workload\n    \
              \"Desktop development with C++\" plus the component \"C++ Clang Compiler for Windows\"."
         })?;

@@ -21,18 +21,22 @@
 extern "C" {
 #endif
 
+/* which button icons fit (g_input_pad_kind, pad_kind.h); order of the sets in assets/pad_icons.bin */
+enum { PAD_KIND_NONE = 0, PAD_KIND_DS3, PAD_KIND_DS4, PAD_KIND_DS5, PAD_KIND_X360, PAD_KIND_XONE, PAD_KIND_XSER, PAD_KIND_SWPRO };
+
 typedef struct PadSdlPad {
     int      connected;
     uint16_t buttons;              /* CELL_PAD_CTRL_* */
     uint8_t  lx, ly, rx, ry;       /* 0..255, centre 128, up = 0 */
     uint8_t  l2, r2;               /* 0..255 */
+    int      kind;                 /* PAD_KIND_* */
 } PadSdlPad;
 
-/* Host poll thread only: SDL init on first call, hot-plug, state, rumble and light bar. */
+/* The SDL thread only (cellPad.c): SDL init on first call, hot-plug, state, rumble and light bar. */
 void pad_sdl3_update(void);
 /* Any thread: the latest state of the open gamepads in connection order; returns how many. */
 int  pad_sdl3_get(PadSdlPad* out, int max);
-/* Any thread: PS3 actuator values for gamepad <index> (as returned by pad_sdl3_get); applied by the poll thread. */
+/* Any thread: PS3 actuator values for gamepad <index> (as returned by pad_sdl3_get); applied by the SDL thread. */
 void pad_sdl3_rumble(int index, uint8_t small_motor, uint8_t large_motor);
 /* PAD_RUMBLE=0 */
 int  pad_rumble_enabled(void);

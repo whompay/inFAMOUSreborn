@@ -10,6 +10,7 @@
  * no lifted PRX and no overrides needs.
  */
 
+#include "ps3emu/region_addr.h"
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <string>
+#include <vector>
 
 #include "ppu_recomp.h"
 /* v237B ADAPT_LOD: adaptive draw-distance factor (infamous_clock_probe.h writes it, lodx_v231.h reads it; 1 = off) */
@@ -53,7 +55,7 @@ static void infamous_cellSpursLFQueuePushBody(ppu_context* ctx)
  * -----------------------------------------------------------------------*/
 
 void ps3_sampler_start(void);   /* ppu_loader.cpp: guest-PC sampler, opt-in via PS3_SAMPLE=<ms> */
-extern "C" const char* g_hle_inflight[];    /* ppu_hle.cpp; 64 entries */
+extern "C" const char* g_hle_inflight[];    /* ppu_hle.cpp; 64 threads, every 8th entry */
 extern "C" void ppu_report_guest_lrs(void); /* ppu_loader.cpp */
 
 /* INFAMOUS_HANGDUMP=<seconds>[,<seconds>...]: at each time, report which HLE
@@ -73,8 +75,8 @@ static void infamous_hangdump_start(void)
             elapsed = at;
             std::fprintf(stderr, "[hangdump] t=%ds guest threads inside an HLE:\n", at);
             for (unsigned t = 0; t < 64u; t++)
-                if (g_hle_inflight[t])
-                    std::fprintf(stderr, "[hangdump]   guest-tid %-3u in %s\n", t, g_hle_inflight[t]);
+                if (g_hle_inflight[t * 8])
+                    std::fprintf(stderr, "[hangdump]   guest-tid %-3u in %s\n", t, g_hle_inflight[t * 8]);
             std::fprintf(stderr, "[hangdump] guest threads, by guest lr:\n");
             ppu_report_guest_lrs();
             /* INFAMOUS_HANGDUMP_MEM=<hexEA>[,<hexEA>...]: 32 bytes at each. */
@@ -160,8 +162,8 @@ struct inf_mbi { void* base; void* abase; unsigned long aprot; unsigned short pa
 extern "C" __declspec(dllimport) size_t __stdcall VirtualQuery(const void*, inf_mbi*, size_t);
 
 static const uint32_t PM_FN_SETTINGS = 0x00FF0000u, PM_FN_QUIT = 0x00FF0010u, PM_FN_TRIM = 0x00FF0020u;
-static const uint32_t PM_TOC = 0x0078BFC0u;
-static const uint32_t PM_OID_SETTINGS = 0x0002094Du, PM_OID_QUIT = 0x00019F4Cu;
+static const uint32_t PM_TOC = PGM(0x0078BFC0u);
+static const uint32_t PM_OID_SETTINGS = OID(0x0002094Du), PM_OID_QUIT = OID(0x00019F4Cu);
 
 static void pm_native_settings(ppu_context* ctx) { g_uiov_request = 1; std::fprintf(stderr, "[pausemenu] Settings\n"); ctx->gpr[3] = 0; }
 static void pm_native_quit(ppu_context* ctx)     { g_uiov_request = 2; std::fprintf(stderr, "[pausemenu] Quit Game\n"); ctx->gpr[3] = 0; }
@@ -176,7 +178,7 @@ static void pm_native_trim(ppu_context* ctx)
     if (data < 0x10000u || data >= 0xC0000000u || n0 > 32) return;
     uint32_t v[32], n = n0;
     for (uint32_t i = 0; i < n; i++) v[i] = vm_read32(data + 4 * i);
-    static const uint32_t drop[] = { 0x00019F4Au /* Watch Movies */, 0x00019F49u /* Dead Drops */, 0x00019F4Du /* Saved Data */ };
+    static const uint32_t drop[] = { OID(0x00019F4Au) /* Watch Movies */, OID(0x00019F49u) /* Dead Drops */, OID(0x00019F4Du) /* Saved Data */ };
     for (uint32_t d = 0; d < 3 && n > 7; d++)
         for (uint32_t i = 0; i < n; i++)
             if (v[i] == drop[d]) { for (uint32_t j = i; j + 1 < n; j++) v[j] = v[j + 1]; n--; break; }
@@ -211,16 +213,16 @@ static bool pm_match(uint32_t ea, const uint32_t* w, int n)
 }
 static void pm_write(uint32_t ea, const uint32_t* w, int n) { for (int i = 0; i < n; i++) vm_write32(ea + 4u * i, w[i]); }
 
-static const uint32_t PM_ANCHOR_W[] = { 0x01040400u, 0x00019F4Cu, 0x70000000u, 0x3A0B0000u, 0x43000014u, 0x38000000u, 0x00000000u, 0x0077C170u, 0x4200012Cu };
-static const uint8_t  PM_ANCHOR_B[16] = { 0x01,0x04,0x04,0x00, 0x00,0x01,0x9F,0x4C, 0x70,0x00,0x00,0x00, 0x3A,0x0B,0x00,0x00 };
+static const uint32_t PM_ANCHOR_W[] = { 0x01040400u, OID(0x00019F4Cu), 0x70000000u, 0x3A0B0000u, 0x43000014u, 0x38000000u, 0x00000000u, PGM(0x0077C170u), 0x4200012Cu };
+static const uint8_t  PM_ANCHOR_B[16] = { 0x01,0x04,0x04,0x00, 0x00,(uint8_t)(OID(0x00019F4Cu) >> 16),(uint8_t)(OID(0x00019F4Cu) >> 8),(uint8_t)OID(0x00019F4Cu), 0x70,0x00,0x00,0x00, 0x3A,0x0B,0x00,0x00 };
 
 static bool pm_patch_script(uint32_t A)
 {
     if (!pm_match(A, PM_ANCHOR_W, 9)) return false;
     static const uint32_t ondef[] = { 0x4200001Cu, 0x3B040000u, 0x1C040004u, 0x00000000u, 0xA2040005u, W_, 0x3A040000u, 0x40080000u };
-    static const uint32_t avq[] = { 0x01040400u, 0x00019F4Cu, 0x70000000u, 0x3A0B0000u, 0x4300002Cu, 0x3B010000u, 0x3B070000u,
+    static const uint32_t avq[] = { 0x01040400u, OID(0x00019F4Cu), 0x70000000u, 0x3A0B0000u, 0x4300002Cu, 0x3B010000u, 0x3B070000u,
                                     0x38041001u, 0x00000000u, W_, 0x01040400u, 0x00000002u, 0x70000000u };
-    static const uint32_t avd[] = { 0x01040400u, 0x00018BDCu, 0x70000000u, 0x3A0B0000u, 0x4300000Cu, 0x02010000u, 0x42000008u, 0x02000000u, 0x40080100u };
+    static const uint32_t avd[] = { 0x01040400u, OID(0x00018BDCu), 0x70000000u, 0x3A0B0000u, 0x4300000Cu, 0x02010000u, 0x42000008u, 0x02000000u, 0x40080100u };
     static const uint32_t bld[] = { 0x3B040000u, 0x3B040000u, 0x1C040004u, 0x00000014u, 0x22000401u, 0x96000000u, 0x3A040000u, 0x0C040000u, 0x00000018u,
                                     0x3B010000u, 0x3B070000u, 0x1C040004u, 0x00000018u, 0x01040400u, 0x00000000u, 0x6E000000u, 0x3A0B0000u,
                                     0x9F000000u, 0x00C700C7u, 0x000C0018u, 0x00000000u, W_, 0x3A010000u, 0x01040400u };
@@ -229,7 +231,7 @@ static bool pm_patch_script(uint32_t A)
                                     0x00000000u, W_, 0x3A010000u, 0x3B010000u };
     const uint32_t a_ondef = A + 0x130, a_avq = A + 0x690, a_avd = A + 0x728, a_bld = A + 0x85C, a_as2 = A + 0x16B4, a_hdr = A + 0x707C;
     const uint32_t old = vm_read32(a_hdr);
-    static const uint32_t cmds8[] = { 0x19F46u, 0x19F47u, 0x19F48u, 0x19F4Au, 0x19F49u, 0x19F4Bu, 0x19F4Cu, 0x19F4Du };
+    static const uint32_t cmds8[] = { OID(0x19F46u), OID(0x19F47u), OID(0x19F48u), OID(0x19F4Au), OID(0x19F49u), OID(0x19F4Bu), OID(0x19F4Cu), OID(0x19F4Du) };
     const char* bad = nullptr;
     if (!pm_match(a_ondef, ondef, 8)) bad = "OnCmd default";
     else if (!pm_match(a_avq, avq, 13)) bad = "FCmdAvailable quit";
@@ -248,7 +250,7 @@ static bool pm_patch_script(uint32_t A)
     /* dead space: jump over it, then the 9-entry command array and three OPDs */
     const uint32_t arr = a_as2 + 4, opd_s = a_as2 + 0x28, opd_q = a_as2 + 0x30, opd_t = a_as2 + 0x38;
     const uint32_t space[19] = { 0x4200004Cu,
-        0x19F46u, 0x19F47u, 0x19F48u, 0x19F4Au, 0x19F49u, 0x19F4Bu, 0x19F4Du, PM_OID_SETTINGS, PM_OID_QUIT,
+        OID(0x19F46u), OID(0x19F47u), OID(0x19F48u), OID(0x19F4Au), OID(0x19F49u), OID(0x19F4Bu), OID(0x19F4Du), PM_OID_SETTINGS, PM_OID_QUIT,
         PM_FN_SETTINGS, PM_TOC, PM_FN_QUIT, PM_TOC, PM_FN_TRIM, PM_TOC, 0, 0, 0 };
     pm_write(a_as2, space, 19);
     /* build: trim(lOidCmd) then count it */
@@ -322,6 +324,7 @@ static void pm_start()
     ppu_register_function(PM_FN_TRIM, pm_native_trim);
     std::thread(pm_thread).detach();
 }
+#include "save_menu.h"   /* saving and loading inside the pause menu */
 
 extern "C" void ps3_load_prx_modules(void)
 {
@@ -330,6 +333,7 @@ extern "C" void ps3_load_prx_modules(void)
     ps3_sampler_start();
     infamous_hangdump_start();
     pm_start();   /* v195 native pause-menu entries */
+    save_menu::start();
     infamous_trainer_install();   /* F10 trainer (trainer.cpp); TRAINER=0 = off */
     ps3_hle_register_ctx(0x8A85674Du, "_cellSpursLFQueuePushBody",
                          infamous_cellSpursLFQueuePushBody);
@@ -413,10 +417,10 @@ extern "C" void ps3_load_prx_modules(void)
 uint32_t infamous_movie_pool(uint32_t player)
 {
     uint32_t pool = vm_read32(player + 0x4C);
-    static int n = 0;
-    if (n++ < 8)
+    static int n_ok = 0, n_miss = 0;
+    if (pool ? (n_ok++ < 8) : (n_miss++ < 64))
         std::fprintf(stderr, "[infamous] movie texture pool player=0x%08X pool=0x%08X%s\n",
-                     player, pool, pool ? "" : " (not ready, retrying)");
+                     player, pool, pool ? "" : " (no pool: this movie is given up)");
     return pool;
 }
 
@@ -588,7 +592,7 @@ extern "C" void infamous_anim_lod_note(ppu_context* ctx)
         std::fprintf(stderr, "\n"); } }
     /* v218: [0] = the job's parameter block (per-frame 0x48CFxxxx command stream), [4] = its size in 16-byte units
      * (perf217: 0x30 / 0x40 ...). Only calls from the animation kick func_000282C8 (lr 0x28554) count. */
-    if ((uint32_t)ctx->lr != 0x00028554u) return;
+    if ((uint32_t)ctx->lr != PGM(0x00028554u)) return;
     const uint32_t szc = vm_read32(jo + 4);
     if (!szc || szc > 0x1000u) return;
     if (AlEnt* e = al_find(jo - 0x684u, true)) {
@@ -666,7 +670,7 @@ struct SnIdx {
 };
 static SnIdx* volatile s_sn = nullptr;
 static std::mutex s_sn_mu;
-static const uint32_t SN_TOC = 0x0078BFC0u, SN_N = 0x286u;   /* the scan compares indices 0..0x285; 0x286 = "names_max" */
+static const uint32_t SN_TOC = PGM(0x0078BFC0u), SN_N = 0x286u;   /* the scan compares indices 0..0x285; 0x286 = "names_max" */
 static inline uint32_t sn_be32(uint32_t a) { const uint8_t* p = vm_base + a; return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static inline uint16_t sn_fold(uint32_t a) { const uint8_t* p = vm_base + a; uint16_t c = (uint16_t)(p[0] << 8 | p[1]); return (uint16_t)(c - 0x41u <= 0x19u ? c + 0x20 : c); }
 static inline uint32_t sn_tb() { const uint32_t r30 = sn_be32(SN_TOC - 0x79E0u); return sn_be32(r30 - 0x777Cu); }

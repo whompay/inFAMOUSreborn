@@ -2,6 +2,7 @@
  * ps3recomp - PPU thread management syscalls (implementation)
  */
 
+#include "ps3emu/region_addr.h"
 #include <setjmp.h>
 
 /* sys_ppu_thread_exit never returns on hardware. Returning CELL_OK to the
@@ -43,6 +44,8 @@ static PPU_TLS int     s_exit_armed = 0;
  * -----------------------------------------------------------------------*/
 ppu_thread_info       g_ppu_threads[PPU_THREAD_MAX];
 vm_stack_alloc        g_vm_stack_alloc;
+/* local: the region for thread stacks (256 MB, inFamous uses 1.4) ends at `ea` from now on; what is above belongs to main_blocks.h. 0 = there are stacks already */
+int ps3_stacks_end_at(uint32_t ea) { if (g_vm_stack_alloc.next_addr > ea || g_vm_stack_alloc.next_addr < VM_STACK_BASE) return 0; if (g_vm_stack_alloc.region_end > ea) g_vm_stack_alloc.region_end = ea; return 1; }
 ppu_thread_entry_fn   g_ppu_thread_entry_trampoline = NULL;
 
 /* Simple mutex for thread table access */
@@ -179,18 +182,34 @@ static void* ppu_host_thread_proc(void* param)
     info->exit_status = (int64_t)info->ctx.gpr[3];
 
     if (info->state == PPU_THREAD_STATE_DETACHED) {
-        /* Detached threads self-clean */
-        info->state = PPU_THREAD_STATE_FREE;
-    } else {
-        info->state = PPU_THREAD_STATE_FINISHED;
-    }
-    table_unlock();
-
-    /* Signal anyone waiting for join */
+        /* Detached threads self-clean here (after guest code and unwind have
+         * completely finished) so the slot cannot be reused while this host
+         * thread is still using `info`. */
 #ifdef _WIN32
-    SetEvent(info->finish_event);
+        if (info->host_thread)  { CloseHandle(info->host_thread);  info->host_thread = NULL; }
+        if (info->finish_event) { CloseHandle(info->finish_event); info->finish_event = NULL; }
+#else
+        pthread_mutex_destroy(&info->finish_mutex);
+        pthread_cond_destroy(&info->finish_cond);
+#endif
+        info->state = PPU_THREAD_STATE_FREE;
+        table_unlock();
+#ifdef _WIN32
+        return 0;
+#else
+        return NULL;
+#endif
+    }
+
+    info->state = PPU_THREAD_STATE_FINISHED;
+#ifdef _WIN32
+    /* Signal finish_event while still holding table_lock so a concurrent
+     * sys_ppu_thread_join cannot CloseHandle it before SetEvent returns. */
+    if (info->finish_event) SetEvent(info->finish_event);
+    table_unlock();
     return 0;
 #else
+    table_unlock();
     pthread_mutex_lock(&info->finish_mutex);
     info->finished = 1;
     pthread_cond_signal(&info->finish_cond);
@@ -341,8 +360,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
     uint64_t arg          = LV2_ARG_U64(ctx, 2);
     int32_t  priority     = LV2_ARG_S32(ctx, 3);
     uint32_t stack_size   = LV2_ARG_U32(ctx, 4);
-    /* uint64_t flags     = LV2_ARG_U64(ctx, 5); */
+    uint64_t flags        = LV2_ARG_U64(ctx, 5);
     uint32_t name_addr    = LV2_ARG_PTR(ctx, 6);
+    int      joinable     = (flags & 1ULL) != 0; /* SYS_PPU_THREAD_CREATE_JOINABLE */
 
     if (stack_size == 0) stack_size = VM_PPU_STACK_SIZE;
     if (stack_size < 0x4000) stack_size = 0x4000; /* 16 KB minimum */
@@ -352,16 +372,27 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
     int slot = find_free_slot();
     if (slot < 0) {
         table_unlock();
+        fprintf(stderr, "[SYS] sys_ppu_thread_create FAILED: no free thread slots (PPU_THREAD_MAX=%d)\n",
+                PPU_THREAD_MAX);
         return (int64_t)(int32_t)CELL_EAGAIN;
     }
 
     ppu_thread_info* t = &g_ppu_threads[slot];
+    uint32_t prev_stack_addr = t->stack_addr;
+    uint32_t prev_stack_size = t->stack_size;
     memset(t, 0, sizeof(*t));
 
-    /* Allocate guest stack */
-    uint32_t stack_addr = vm_stack_allocate(&g_vm_stack_alloc, stack_size);
+    /* Reuse this slot's guest stack if it already matches the requested size;
+     * otherwise bump-allocate a fresh one. */
+    uint32_t stack_addr = (prev_stack_addr && prev_stack_size == stack_size)
+                        ? prev_stack_addr
+                        : vm_stack_allocate(&g_vm_stack_alloc, stack_size);
     if (stack_addr == 0) {
+        t->stack_addr = prev_stack_addr;
+        t->stack_size = prev_stack_size;
         table_unlock();
+        fprintf(stderr, "[SYS] sys_ppu_thread_create FAILED: out of guest stack space (req=0x%X)\n",
+                stack_size);
         return (int64_t)(int32_t)CELL_ENOMEM;
     }
 
@@ -376,9 +407,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
     uint64_t thread_id = (uint64_t)(slot + 1);
     t->ctx.thread_id = thread_id;
 
-    t->state      = PPU_THREAD_STATE_RUNNING;
+    t->state      = joinable ? PPU_THREAD_STATE_RUNNING : PPU_THREAD_STATE_DETACHED;
     t->priority   = priority;
-    t->joinable   = 1;
+    t->joinable   = joinable;
     t->stack_addr = stack_addr;
     t->stack_size = stack_size;
     t->entry_addr = entry;
@@ -417,9 +448,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
         *out = be_id;
     }
 
-    fprintf(stderr, "[SYS] sys_ppu_thread_create tid=%llu name=\"%s\" entry=0x%08llX arg=0x%llX stack=0x%X prio=%d\n",
+    fprintf(stderr, "[SYS] sys_ppu_thread_create tid=%llu name=\"%s\" entry=0x%08llX arg=0x%llX stack=0x%X prio=%d flags=0x%llX\n",
             (unsigned long long)thread_id, t->name, (unsigned long long)entry, (unsigned long long)arg,
-            stack_size, priority);
+            stack_size, priority, (unsigned long long)flags);
     /* YDKJ: dump the worker arg-object: func_000750A8 (thread body) does
      * this=[arg+0x8], vtable=[arg+0xC], method=[vtable+0]. If this(+0x8) is null
      * the worker dispatches its job on a null object -> construction never runs. */
@@ -458,8 +489,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
                                   (unsigned (__stdcall*)(void*))ppu_host_thread_proc, t,
                                   _initflag, (unsigned*)&t->host_tid);
     if (t->host_thread == NULL) {
-        t->state = PPU_THREAD_STATE_FREE;
         CloseHandle(t->finish_event);
+        t->finish_event = NULL;
+        t->state = PPU_THREAD_STATE_FREE;
         table_unlock();
         return (int64_t)(int32_t)CELL_EAGAIN;
     }
@@ -519,6 +551,9 @@ int64_t sys_ppu_thread_create(ppu_context* ctx)
         table_unlock();
         return (int64_t)(int32_t)CELL_EAGAIN;
     }
+    if (!joinable) {
+        pthread_detach(t->host_thread);
+    }
 #endif
 
     table_unlock();
@@ -537,6 +572,19 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
     fprintf(stderr, "[SYS] sys_ppu_thread_exit(tid=%llu status=%llu)\n",
             (unsigned long long)tid, (unsigned long long)status);
 
+    /* Hardware never returns from this. Unwind to ppu_host_thread_proc so it
+     * performs all slot/handle teardown after guest code has finished running
+     * (freeing a detached slot before longjmp would race with slot reuse). */
+    {
+        static int allow = -1;
+        if (allow < 0) allow = getenv("PS3_NO_THREAD_EXIT_UNWIND") ? 0 : 1;
+        if (allow && s_exit_armed) {
+            ctx->gpr[3] = status;
+            s_exit_armed = 0;
+            longjmp(s_exit_jmp, 1);
+        }
+    }
+
     table_lock();
     ppu_thread_info* t = find_thread(tid);
     if (t) {
@@ -548,7 +596,7 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
         }
 
 #ifdef _WIN32
-        SetEvent(t->finish_event);
+        if (t->finish_event) SetEvent(t->finish_event);
 #else
         pthread_mutex_lock(&t->finish_mutex);
         t->finished = 1;
@@ -557,14 +605,6 @@ int64_t sys_ppu_thread_exit(ppu_context* ctx)
 #endif
     }
     table_unlock();
-
-    /* Hardware never returns from this. Unwind to the thread proc so the guest
-     * cannot keep running past its own exit. */
-    {
-        static int allow = -1;
-        if (allow < 0) allow = getenv("PS3_NO_THREAD_EXIT_UNWIND") ? 0 : 1;
-        if (allow && s_exit_armed) { s_exit_armed = 0; longjmp(s_exit_jmp, 1); }
-    }
     return CELL_OK;
 }
 
@@ -674,11 +714,16 @@ int64_t sys_ppu_thread_detach(ppu_context* ctx)
         return (int64_t)(int32_t)CELL_ESRCH;
     }
 
+    if (t->state == PPU_THREAD_STATE_DETACHED) {
+        table_unlock();
+        return (int64_t)(int32_t)CELL_EINVAL;
+    }
+
     if (t->state == PPU_THREAD_STATE_FINISHED) {
         /* Already finished, free it */
 #ifdef _WIN32
-        CloseHandle(t->host_thread);
-        CloseHandle(t->finish_event);
+        if (t->host_thread)  { CloseHandle(t->host_thread);  t->host_thread = NULL; }
+        if (t->finish_event) { CloseHandle(t->finish_event); t->finish_event = NULL; }
 #else
         pthread_detach(t->host_thread);
         pthread_mutex_destroy(&t->finish_mutex);
@@ -761,7 +806,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
       if (pc_on < 0) pc_on = getenv("PS1_R3000_PC") ? 1 : 0;
       if (pc_on) {
           const uint32_t lr = (uint32_t)ctx->lr;
-          if (lr >= 0x001066A8u && lr < 0x00108348u) {
+          if (lr >= PGM(0x001066A8u) && lr < PGM(0x00108348u)) {
               /* Bucket by 4 KB so a tight loop shows as one hot bucket rather
                * than a smear, and report the top few periodically. */
               /* 64-byte buckets, not 4 KB: 4 KB was enough to see the PS1
@@ -784,8 +829,8 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                * exactly the question. */
               { extern uint32_t vm_read32(uint64_t);
                 static uint32_t st_or, mk_or, sr_or, cs_or, ln_or;
-                st_or |= vm_read32(0x0076C080u + 0x688u);
-                mk_or |= vm_read32(0x0076C080u + 0x68Cu);
+                st_or |= vm_read32(PGM(0x0076C080u) + 0x688u);
+                mk_or |= vm_read32(PGM(0x0076C080u) + 0x68Cu);
                 /* Cop0 SR (+0xB0) and CAUSE (+0xB4), plus the PS1 IRQ line flag
                  * (+0x694) -- all read out of func_001063AC, which is the
                  * registered write handler for 0x1F801070 and the ONLY place
@@ -798,9 +843,9 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                  * The mechanism is present and correct, so whether the
                  * interrupt can ever be TAKEN comes down to SR: bit 0 (IEc)
                  * and bit 10 (IM2, 0x400) both have to be set. */
-                sr_or |= vm_read32(0x0076C080u + 0x0B0u);
-                cs_or |= vm_read32(0x0076C080u + 0x0B4u);
-                ln_or |= vm_read32(0x0076C080u + 0x694u);
+                sr_or |= vm_read32(PGM(0x0076C080u) + 0x0B0u);
+                cs_or |= vm_read32(PGM(0x0076C080u) + 0x0B4u);
+                ln_or |= vm_read32(PGM(0x0076C080u) + 0x694u);
                 g_ps1_istat_or = st_or; g_ps1_imask_or = mk_or;
                 g_ps1_sr_or = sr_or; g_ps1_cause_or = cs_or; g_ps1_line_or = ln_or;
                 /* Latch the CD poll loop's own R3000 registers, but ONLY on a
@@ -870,7 +915,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                        * one said: r10 comes from +0xC and is dereferenced as
                        * the OPD at 0x106040/0x10604C, and +0xC is what gets
                        * zeroed once the node fires. */
-                      { const uint32_t st = 0x0076C080u, sent = st + 0x540u;
+                      { const uint32_t st = PGM(0x0076C080u), sent = st + 0x540u;
                         uint32_t n = vm_read32(sent);
                         fprintf(stderr, "[evring] total=%u sent{due=%u next=%08X"
                                         " prev=%08X}",
@@ -905,7 +950,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                   if (lw && (pc & ~0xFFu) == (lwb & ~0xFFu)) {
                       static unsigned long ln;
                       static uint32_t seen_a0[8], seen_a1[8]; static int n0, n1;
-                      const uint32_t sb = 0x0076C080u;
+                      const uint32_t sb = PGM(0x0076C080u);
                       const uint32_t a0 = vm_read32(sb + 4u * 4u);
                       const uint32_t a1 = vm_read32(sb + 5u * 4u);
                       const uint32_t a3 = vm_read32(sb + 7u * 4u);
@@ -922,7 +967,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                       }
                   } }
                 if (pc >= 0xBFC5361Cu && pc <= 0xBFC538B0u) {
-                    const uint32_t sb = 0x0076C080u;
+                    const uint32_t sb = PGM(0x0076C080u);
                     g_cdl_hits++;
                     g_cdl_v0 = vm_read32(sb + 0x08u);
                     g_cdl_s0 = vm_read32(sb + 0x40u);
@@ -1093,7 +1138,7 @@ int64_t sys_ppu_thread_yield(ppu_context* ctx)
                         fprintf(stderr, "[r3000reg]");
                         for (int q = 1; q < 32; q++)
                             fprintf(stderr, " %s=%08X", rn[q],
-                                    vm_read32(0x0076C080u + (uint32_t)q * 4u));
+                                    vm_read32(PGM(0x0076C080u) + (uint32_t)q * 4u));
                         fprintf(stderr, "\n"); } } }
                   for (int q = 0; q < NB; q++) { cnt[q] = 0; key[q] = 0; }
               }
@@ -1368,7 +1413,7 @@ static ps3_fz_rec s_fz[FZ_MAXT];
 static uint32_t s_fz_rep_seq[FZ_MAXT];
 static volatile long s_fz_on = -1;
 static volatile long s_fz_spurs_req = 0;
-extern const char* g_hle_inflight[64];       /* ppu_hle.cpp */
+extern const char* g_hle_inflight[64 * 8];   /* ppu_hle.cpp: every 8th */
 const char* ps3_hle_ctx_name(uint32_t nid);  /* ppu_hle.cpp (v98b) */
 extern uint32_t vm_read32(uint64_t);
 
@@ -1704,7 +1749,7 @@ static void fz_call_str(const ps3_fz_rec* r, int tid, char* b, size_t cap)
         if (nm) snprintf(b, cap, "syscall %u %s", r->num, nm);
         else snprintf(b, cap, "syscall %u", r->num);
     } else if (r->kind == 2) {
-        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid] : 0;
+        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid * 8] : 0;
         if (!nm) nm = ps3_hle_ctx_name(r->num);
         snprintf(b, cap, "HLE 0x%08X %s", r->num, nm ? nm : "?");
     } else snprintf(b, cap, "running guest code");
@@ -1750,7 +1795,7 @@ static void fz_obj_str(const ps3_fz_rec* r, int tid, char* b, size_t cap)
         default: break;
         }
     } else if (r->kind == 2) {
-        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid] : 0;
+        const char* nm = (tid >= 0 && tid < 64) ? g_hle_inflight[tid * 8] : 0;
         if (!nm) nm = ps3_hle_ctx_name(r->num);
         if (nm && (!strcmp(nm, "sys_lwmutex_lock") || !strcmp(nm, "sys_lwmutex_trylock")) && r->a[0])
             snprintf(b, cap, "lwmutex 0x%08X owner %u recur %u timeout %u us", r->a[0], vm_read32(r->a[0]),

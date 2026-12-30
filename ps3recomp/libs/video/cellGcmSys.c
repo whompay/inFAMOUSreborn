@@ -2350,6 +2350,8 @@ static long long cp_qpc(void) { LARGE_INTEGER q; QueryPerformanceCounter(&q); re
  * a chunk reads: render/present/clear/frame split (the backend calls it), sync methods, the flip, the drain's end. */
 extern u32  rsx_cp_reserve(u32 bound, u32* idx);
 extern void rsx_cp_range_begin(u32 base, u32 bound);
+extern u32  rsx_cp_reserve_lists(u32 bound, u32 slack, u32* idx);
+extern void rsx_cp_range_lists(u32 idx);
 extern void rsx_cp_range_end(u32 idx);
 extern void rsx_cp_records_sync(void);
 extern void rsx_cp_set_wait(void (*fn)(void));
@@ -2410,7 +2412,7 @@ static DWORD WINAPI cp_worker(LPVOID p)
         const long long t1 = cp_qpc();
         rsx_cp_chunk_edge();
         if (__builtin_expect(j.fast == 2, 0)) wf_live(W, &j);
-        else { rsx_cp_range_begin(j.base, j.bound); if (j.fast) wf_decode(W->st, j.tgt); else cp_decode(W->st, j.tgt, 0); }
+        else { rsx_cp_range_begin(j.base, j.bound); rsx_cp_range_lists(j.ridx); if (j.fast) wf_decode(W->st, j.tgt); else cp_decode(W->st, j.tgt, 0); }
         rsx_cp_range_end(j.ridx);
         const long long t2 = cp_qpc();
         T->t_sync += t1 - t0; T->t_dec += t2 - t1; T->jobs++; T->cost_done += j.cost;
@@ -2623,7 +2625,7 @@ static int wf_chunk(rsx_state* wst, u32 tgt, u32 put)
     const int why = wf_take(tgt, put, &nw, &nd);
     if (why >= 0) { s_cpst_fb[why]++; return 0; }
     extern int rsx_walk_live(void); const int every = rsx_walk_live(), live = __builtin_expect(every > 0, 0) && s_cp_nchunk % (u32)every == 0;
-    const u32 bound = (nd + 2u) << live, base = rsx_cp_reserve(bound, &ridx);
+    const u32 bound = (nd + 2u) << live, base = live ? rsx_cp_reserve(bound, &ridx) : rsx_cp_reserve_lists(bound, s_wf_slack, &ridx);
     if (base == 0xFFFFFFFFu) { wf_undo(); s_cpst_noroom++; return 0; }
     const long long t1 = cp_qpc(); s_cpst_t_scan += t1 - t0;
     CpThr* const T = wf_pick();
@@ -2965,8 +2967,10 @@ static void gcm_rsx_process_fifo_unlocked(void)
 
         if ((w & 0xFFFFFF00u) == GCM_FLIP_NOTE) {   /* v62: flip position marker (no-op for the RSX) */
             u32 id = w & 7u;
+            { extern void rsx_reflex_fifo_flip(unsigned lo); rsx_reflex_fifo_flip((w >> 3) & 31u); }
             if (s_display_buffer_set[id]) g_gcm_fifo_flip_off = s_display_buffers[id].offset;
             if (s_cp_on > 0) cp_flip(1);   /* stage 1 step 3 */
+            { extern void rsx_flip_note(void); rsx_flip_note(); }   /* FLIP_NOW: show the frame now */
             { static int once = 0; if (!once) { once = 1;
                 fprintf(stderr, "[GCM] v62 ordered flips: first FIFO flip marker reached (buffer %u)%c", id, 10); } }
             s_fifo_getoff += 4;
@@ -3978,7 +3982,10 @@ static void gcm_flip_note_into_fifo(u32 bufferId)
                     ctx, cur, end, cur ? gcm_ea2io(cur) : 0u, 10); }
         return;
     }
-    vm_write32(cur, GCM_FLIP_NOTE | (bufferId & 7u));
+#ifdef PS3RECOMP_DLSS
+    { extern unsigned rsx_reflex_frame_now(void); extern void ps3_hide_flip(u32 frame); ps3_hide_flip(rsx_reflex_frame_now()); }   /* ps3_hide.h */
+#endif
+    { extern unsigned rsx_reflex_sim_end(void); vm_write32(cur, GCM_FLIP_NOTE | (rsx_reflex_sim_end() << 3) | (bufferId & 7u)); }   /* + the frame's number, rsx_reflex.h */
     vm_write32(ctx + 8, cur + 4);
 }
 static s32 gcm_flip_request(u32 bufferId, int in_fifo)
@@ -4261,6 +4268,15 @@ static void gcm_publish_offset_tables(void)
         vm_write16(GCM_OFFSET_TABLE_IO_ADDR + i * 2, s_io_address_table[i]);
         vm_write16(GCM_OFFSET_TABLE_EA_ADDR + i * 2, s_ea_address_table[i]);
     }
+}
+
+/* local: memory of the port's own (main_cmds.h) for the RSX to read, at an offset nobody uses. 0 = not possible */
+int ps3_gcm_map_own(u32 ea, u32 io, u32 size)
+{
+    for (u32 p = 0; p < size >> 20; p++) if (s_io_address_table[(ea >> 20) + p] != 0xFFFF || s_ea_address_table[(io >> 20) + p] != 0xFFFF) return 0;
+    if (vm_commit(ea, size) != CELL_OK || cellGcmMapEaIoAddress(ea, io, size) != CELL_OK) return 0;
+    gcm_publish_offset_tables();   /* the title and its jobs look addresses up in the copy */
+    return 1;
 }
 
 s32 cellGcmGetOffsetTable(CellGcmOffsetTable* table)

@@ -96,10 +96,14 @@ typedef struct ppu_context {
     /* Thread identification */
     uint64_t thread_id;
 
-    /* Reserve address for lwarx/stwcx (load-linked / store-conditional) */
+    /* Reserve address for lwarx/stwcx (load-linked / store-conditional).
+     * On cache lines of its own (2026-12-29): a stwcx. that succeeds looks at this field of EVERY thread
+     * (ppu_resv_break), and next to cr / lr / ctr that took the line each thread writes all the time away from it. */
+    uint8_t  resv_pad0[64];
     uint64_t reserve_addr;
     uint64_t reserve_value;
     int      reserve_valid;
+    uint8_t  resv_pad1[64];
 
 } ppu_context;
 

@@ -133,7 +133,7 @@ def main() -> int:
     total_bytes = 0
     print(f"Scanning {len(buf):,} bytes of {args.input}")
     for idx, (off, size) in enumerate(find_spu_images(buf)):
-        out_path = os.path.join(args.output, f"spu_{idx:04d}_at_{off:08X}.elf")
+        out_path = os.path.join(args.output, f"spu_{idx:04d}_at_{off + int(os.environ.get('SPU_IMAGE_SHIFT', '0'), 0):08X}.elf")
         with open(out_path, "wb") as g:
             g.write(buf[off:off + size])
         print(f"  [{idx:3d}]  offset 0x{off:08X}  size {size:>8,} B  -> {out_path}")

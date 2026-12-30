@@ -34,6 +34,7 @@
 #include <sys/mman.h>
 #endif
 #include "ppu_recomp.h"
+#include "ps3emu/region_addr.h"
 #include "ps3emu/ps3_ftrace.h"   /* write a session trace on quit */
 
 /* The Win32 names -- Sleep, GetTickCount64, CreateThread, InterlockedIncrement,
@@ -69,6 +70,9 @@ void     ppu_hle_init(void);                  /* firmware import NID -> HLE hand
 void     ppu_sysprx_register(void);           /* boot-critical CRT (sys_initialize_tls, ...) */
 void     ppu_fs_register(void);               /* cellFs over the real game directory */
 void     lv2_init_syscalls(void);             /* the lv2 syscall table */
+void     cmd_room_init(void);                 /* main_cmds.h: more room for drawing commands */
+void     world_init(void);                    /* main_native.cpp: rewrites that only pointers call */
+void     sound_fade_init(void);               /* main_fade.h: slow volume fades at high frame rates */
 int      ppu_run(uint32_t entry_opd, uint32_t stack_top);
 
 /* This project's own: load whatever real system PRX modules the title needs
@@ -203,7 +207,11 @@ static DWORD WINAPI frame_clock(LPVOID)
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
     const char* title = getenv("PS3_TITLE");
+#ifdef PORT_REGION_US
+    if (!title || !*title) title = "inFamous (BCUS98119)";
+#else
     if (!title || !*title) title = "inFamous (BCES00220)";
+#endif
 
     int rsx_ok = (rsx_backend_init(WINDOW_WIDTH, WINDOW_HEIGHT, title) == 0);
     fprintf(stderr, "[rsx] %s backend init %s\n", RSX_BACKEND_NAME,
@@ -333,6 +341,8 @@ static void derive_vfs_root(const char* eboot)
  * costs no commit, and commit each 64 KB page on first access. Every 32-bit
  * guest offset is then valid, so a garbage guest pointer reads zero instead of
  * killing the process. Faults outside the arena fall through untouched. */
+extern "C" void spu_vm_pages_committed(uint32_t addr, uint64_t size);   /* spu_vm_pagemap.c */
+extern "C" { volatile LONG g_vmpage_faults; }
 static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
 {
     if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
@@ -340,8 +350,10 @@ static LONG WINAPI vm_commit_veh(EXCEPTION_POINTERS* ep)
         uintptr_t base  = (uintptr_t)vm_base;
         if (vm_base && fault >= base && fault < base + VM_SIZE) {
             void* page = (void*)(fault & ~(uintptr_t)0xFFFF);
-            if (VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE))
+            if (VirtualAlloc(page, 0x10000, MEM_COMMIT, PAGE_READWRITE)) {
+                spu_vm_pages_committed((uint32_t)((uintptr_t)page - base), 0x10000); InterlockedIncrement(&g_vmpage_faults);
                 return EXCEPTION_CONTINUE_EXECUTION;
+            }
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -555,6 +567,10 @@ static const char* find_default_elf(const char* argv0)
     if (fslash > slash) slash = fslash;
     if (slash) *slash = 0; else strcpy(dir, ".");
     static const char* rel[] = {
+#ifdef PORT_REGION_US
+        "/../../Infamous (USA)/PS3_GAME/USRDIR/EBOOT.elf",
+        "/../Infamous (USA)/PS3_GAME/USRDIR/EBOOT.elf",
+#endif
         "/../../Infamous (Europe) (Fr,De,Es,It,Nl)/PS3_GAME/USRDIR/EBOOT.elf",
         "/../Infamous (Europe) (Fr,De,Es,It,Nl)/PS3_GAME/USRDIR/EBOOT.elf",
     };
@@ -582,16 +598,16 @@ static void load_settings_ini(void)
     const char* sf = getenv("SETTINGS_FILE");   /* benches: their own settings, never the player's */
     FILE* f = fopen(sf && *sf ? sf : "settings.ini", "r");
     if (!f) return;
-    static const char* keys[] = { "FULLSCREEN", "PRESENT_VSYNC", "UI_FPS_CAP", "KBM_GLYPHS", "PAD_MOUSE_SPEED",
+    static const char* keys[] = { "FULLSCREEN", "PRESENT_VSYNC", "BACK_BUFFERS", "UI_FPS_CAP", "KBM_GLYPHS", "PAD_MOUSE_SPEED",
                                   "RES_SCALE", "SHADOWS", "TEX_ANISO", "TEX_MIPS",
                                   "UPSCALER", "FSR_FG", "PS3_LANG", "CUTSCENE_SKIP", "SKIP_INTRO",
-                                  "SHADOW_RES", "SHADOW_DIST", "DIST_BLUR", "LOD_CLASS_SCALE", "LOD_SHADOW_ORIG",
-                                  "CAR_PARK_SCALE", "ANIM_LOD", "ADAPT_LOD" };   /* local: SKIP_INTRO is read at boot */   /* v243K menu rows (were silently dropped) */
+                                  "SHADOW_RES", "SHADOW_DIST", "DIST_BLUR", "LOD_CLASS_SCALE", "BLOCK_SLOTS", "HIDE_LAST", "LOD_SHADOW_ORIG",
+                                  "CAR_PARK_SCALE", "ANIM_LOD", "ADAPT_LOD", "JUMP_HZ", "LOW_LATENCY", "MEM_FULL", "MAP_ICONS", "TV_PIP" };   /* local: SKIP_INTRO is read at boot */   /* v243K menu rows (were silently dropped) */
     char line[256]; int n = 0;
     while (fgets(line, sizeof line, f)) {
         char* eq = strchr(line, '='); if (!eq || line[0] == ';' || line[0] == '#') continue;
         *eq = 0; char* v = eq + 1; v[strcspn(v, "\r\n")] = 0;
-        if (!strncmp(line, "MOD_", 4)) { _putenv_s(line, v); n++; continue; }   /* local: the Mods tab, a row per picture mod */
+        if (!strncmp(line, "MOD_", 4) || !strncmp(line, "PAD_DZ_", 7) || !strcmp(line, "PAD_PORT_DZ") || !strcmp(line, "PAD_CAM_ACCEL") || !strcmp(line, "PAD_ICONS") || !strcmp(line, "PAD_CROSS")) { _putenv_s(line, v); n++; continue; }   /* local: the Mods tab, a row per picture mod; the Controls tab (the stick rows were saved but not read) */
         for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
             if (!strcmp(line, keys[i])) { _putenv_s(line, v); n++; break; }
     }
@@ -969,7 +985,9 @@ int main(int argc, char** argv)
     /* SP Movie Player pool handshake (func_0018621C) waits on its lwcond once,
      * without a predicate loop -> those two waits must really block until the
      * main thread signals. */
-    set_default_env("PS3_LWCOND_STRICT_LR", "18631C,18638C");
+    char movie_waits[32];   /* numbers, not text: the tools for the USA versions translate only numbers */
+    snprintf(movie_waits, sizeof movie_waits, "%X,%X", (unsigned)PGM(0x0018631Cu), (unsigned)PGM(0x0018638Cu));
+    set_default_env("PS3_LWCOND_STRICT_LR", movie_waits);
     /* Run the interpreted Bink worker as a persistent SPU thread (boot once,
      * resume at its receive-event wait) instead of re-booting it per frame.
      * RD_SPU_PERSIST=0 reverts. */
@@ -1024,6 +1042,9 @@ int main(int argc, char** argv)
     ppu_sysprx_register();   /* boot-critical CRT */
     ppu_fs_register();       /* cellFs over the game directory */
     lv2_init_syscalls();     /* the lv2 syscall table */
+    cmd_room_init();         /* main_cmds.h */
+    world_init();
+    sound_fade_init();       /* main_fade.h */
 
     { const int r = ppu_replay_main(); if (r) { fflush(stdout); PGO_SAVE(); ExitProcess((UINT)(r - 1)); } }   /* PPU_REPLAY: offline test of rewritten game functions */
 

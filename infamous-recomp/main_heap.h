@@ -7,7 +7,7 @@
 extern "C" { int ps3_lwm_quick(ppu_context* ctx, int lock); extern int g_hle_nolock; }
 void func_003727C8(ppu_context* ctx);
 unsigned g_heap_n[8];   /* offline test: allocs, frees, handed back */
-namespace {
+PORT_LOCAL_NS {
 struct HeapLog { uint32_t a, was, now; };
 struct Heap {
     const uint32_t M; HeapLog* log = nullptr; int nlog = 0; bool broken = false;

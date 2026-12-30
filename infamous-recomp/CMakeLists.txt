@@ -9,6 +9,11 @@ project(inFamousRecomp
 # PORT_SCRUB_PRIVATE (player installs only, set by installer/infamous.toml): removes obsolete files
 # left behind by older setups. Never runs in a source tree (.git or github/ at the root, or no .installer/).
 # ---------------------------------------------------------------------------
+# Which disc the generated code comes from: EU = BCES00220, US = BCUS98119 (ps3emu/region_addr.h)
+set(PORT_REGION EU CACHE STRING "EU or US")
+if(PORT_REGION STREQUAL "US")
+    add_compile_definitions(PORT_REGION_US=1)
+endif()
 option(PORT_SCRUB_PRIVATE "Remove obsolete files left by older setups" OFF)
 get_filename_component(_scrub_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 if(PORT_SCRUB_PRIVATE AND EXISTS "${_scrub_root}/.installer"
@@ -59,6 +64,8 @@ endif()
 # ---------------------------------------------------------------------------
 set(PORT_PGO "OFF" CACHE STRING "PGO mode: OFF, GEN or USE (v189)")
 set(PORT_PGO_PROFILE "" CACHE FILEPATH "llvm-profdata output for PORT_PGO=USE")
+# The shipped profile names functions by file name only, so it fits any install folder (also needed when it is recorded).
+option(PORT_PGO_BASENAMES "The profile names static functions without their folder" OFF)
 if(PORT_PGO STREQUAL "GEN")
     # v189b: IR-level instrumentation (-fprofile-generate: MST edge counters, loop counter promotion) without
     # value profiling (-disable-vp: no runtime call per indirect call / variable-size memcpy). v189's front-end
@@ -75,8 +82,6 @@ if(PORT_PGO STREQUAL "GEN")
     add_link_options("${_pgo_rt}" "/LIBPATH:${_pgo_rt_dir}")
     message(STATUS "PGO:             GEN (instrumented), runtime ${_pgo_rt}")
 elseif(PORT_PGO STREQUAL "USE")
-    # The shipped profile names static functions by file name only, so it fits any install folder.
-    option(PORT_PGO_BASENAMES "The profile names static functions without their folder" OFF)
     if(PORT_PGO_BASENAMES)
         add_compile_options("SHELL:-mllvm -static-func-full-module-prefix=false")
     endif()
@@ -723,6 +728,12 @@ if(PORT_CPU_COMPAT)
     endforeach()
     # local: these two headers load <type_traits> before main_native.cpp can ask for this (VS2022 library)
     set_property(SOURCE main_native.cpp APPEND PROPERTY COMPILE_DEFINITIONS _ENABLE_EXTENDED_ALIGNED_STORAGE)
+endif()
+if(PORT_PGO_BASENAMES)   # blocks without a name get one in these files, see PORT_LOCAL_NS there
+    set_property(SOURCE main_native.cpp "${PS3RECOMP_DIR}/runtime/ppu/ppu_sysprx.cpp" APPEND PROPERTY COMPILE_DEFINITIONS PORT_PGO_NAMES)
+    if(TARGET ps3recomp_runtime)
+        set_property(SOURCE "${PS3RECOMP_DIR}/libs/video/rsx_dlss.cpp" TARGET_DIRECTORY ps3recomp_runtime APPEND PROPERTY COMPILE_DEFINITIONS PORT_PGO_NAMES)
+    endif()
 endif()
 if(WIN32)
     target_link_options(${PROJECT_NAME} PRIVATE "/MAP:${CMAKE_BINARY_DIR}/${_v242b_exe}.map")

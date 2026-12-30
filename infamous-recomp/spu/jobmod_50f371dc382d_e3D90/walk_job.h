@@ -4,6 +4,7 @@
 #define WALK_JOB_H
 #include <immintrin.h>
 #include <stdint.h>
+#include "ps3emu/ps3_hide.h"
 #define WALK_NODES 256
 typedef struct __attribute__((aligned(64))) {
     void* volatile ctx;
@@ -11,6 +12,7 @@ typedef struct __attribute__((aligned(64))) {
     __m128 fx, fy, fz, fd;                                          /* the four frustum planes, by component */
     __m128 plane[WALK_NODES];                                       /* nx ny nz d, host order */
     uint32_t front[WALK_NODES], back[WALK_NODES];                   /* node index; 0 = none */
+    int hide; ps3_hide_view hv;                                     /* behind the last picture = not drawn (ps3_hide.h) */
 } walk_job;
 #define WALK_JOBS 64
 #ifdef LODX233_OWNER

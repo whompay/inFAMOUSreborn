@@ -1,4 +1,5 @@
 #pragma once
+#include "ps3emu/region_addr.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -115,7 +116,9 @@ static void cap_pace_inner()
 paced:
     const Clock::time_point now = Clock::now();
     if (cap_win == Clock::time_point{}) cap_win = now;
-    if (cap_next == Clock::time_point{} || now > cap_next + 2 * cap_period) cap_next = now;   // first frame / after a hitch: resync
+    // A late frame does not let the next ones run early to catch up (it did for up to two frames, so the rate went over the
+    // limit after every slow frame): at most a twentieth of a frame is made up for, which only evens out the waiting itself.
+    if (cap_next == Clock::time_point{} || now > cap_next + cap_period / 20) cap_next = now;
     else if (now < cap_next) {
         const Clock::duration rem = cap_next - now;
         if (rem > std::chrono::microseconds(1500)) std::this_thread::sleep_for(rem - std::chrono::microseconds(1500));
@@ -205,10 +208,13 @@ static void begin()
 }
 static void end() { if (on > 0) last_end = Clock::now(); }
 }
+extern "C" void rsx_reflex_sleep(void); extern "C" void rsx_reflex_sim_start(void);   // rsx_reflex.h
 static void cap_pace()
 {
     lodadapt::begin();
+    rsx_reflex_sleep();
     cap_pace_inner();
+    rsx_reflex_sim_start();
     lodadapt::end();
 }
 static void observe_all(uint32_t addr, uint32_t value, uint32_t lr)
@@ -231,7 +237,7 @@ static void init()
                             std::fprintf(stderr, "[FPSCAP] v150 F7 toggles a %.0f fps cap (starts OFF)\n", cap_fps); } }
     sim_on = e && !std::strcmp(e, "1");
     if (!sim_on && !(cap_fps >= 5.0 && cap_fps <= 240.0)) return;
-    if (word(0x7840B8) != 0x76959C || word(0x7615A4) != base) {
+    if (word(PGM(0x7840B8)) != PGM(0x76959C) || word(PGM(0x7615A4)) != base) {
         std::fprintf(stderr, "[SIM-CLOCK] disabled: ELF clock layout differs from BCES00220\n");
         return;
     }

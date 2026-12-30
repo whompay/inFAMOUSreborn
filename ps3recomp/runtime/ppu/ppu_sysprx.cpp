@@ -10,6 +10,13 @@
  * NIDs are computed from the names (ps3_compute_nid), so this stays correct
  * without hand-written NID literals.
  */
+/* The blocks for this file only. In the installer's build (PORT_PGO_BASENAMES) they have a name: without one, the names of their functions
+ * contain a number made of the folder, and the compiler profile fitted those of no other PC. */
+#ifdef PORT_PGO_NAMES
+#define PORT_LOCAL_NS inline namespace ppu_sysprx_l
+#else
+#define PORT_LOCAL_NS namespace
+#endif
 #include "ppu_recomp.h"     /* ppu_context */
 #include "ps3emu/nid.h"     /* ps3_compute_nid */
 #include <stdint.h>
@@ -519,7 +526,7 @@ static void sys_lwcond_create(ppu_context* ctx)
 #include <unordered_map>
 #include <chrono>
 #include <atomic>
-namespace {
+PORT_LOCAL_NS {
 struct LwcState { int waiters = 0; int pending = 0; };
 /* Old model (LWCOND_PER_OBJ=0, PS3_AB phase LWCOND_AB): ONE host mutex + ONE condvar for every lwcond,
  * so every signal notify_all'ed every waiter of every lwcond in the process. */
@@ -553,7 +560,7 @@ int lwc_ab_phase() { static int v = -2; if (v == -2) { const char* e = getenv("L
 int lwc_ab_long_phase() { static int v = -2; if (v == -2) { const char* e = getenv("LWCOND_AB_LONG"); v = e ? atoi(e) : 6; } return v; }
 }
 extern "C" volatile int g_ab_mask;
-namespace {
+PORT_LOCAL_NS {
 bool lwc_per_obj() { return lwc_per_obj_env() && g_ab_mask != lwc_ab_phase(); }
 long long lwc_poll_us()
 {

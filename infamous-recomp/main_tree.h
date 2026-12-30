@@ -8,10 +8,11 @@
  * and queue live on the host, a new node is paired with 8 others at once, and the queue goes back to game memory as the original would
  * leave it. quick() needs no queue: of every node it only knows the closest older one. The same pairs come out as long as no two of
  * the shortest are equally long; then the queue decides, so run() does it all again. Every zone that enters or leaves starts this again for all its objects, up to 64 at a time. */
+#include "ps3emu/region_addr.h"
 #include <algorithm>
 void func_0038D220(ppu_context*); void func_0044A5A8(ppu_context*); void func_004D47F8(ppu_context*); void func_00362410(ppu_context*); void func_004D4460(ppu_context*);
 uint64_t g_tree_t[6]; unsigned g_tree_n[5];   /* offline test: calls, handed back, merges, sorted by the original, pairs of equal length */
-namespace {
+PORT_LOCAL_NS {
 struct TreeBuild {
     struct Node { uint32_t ea; bool parent; float size; __m128 lo, hi; int a, b; };
     struct Pair { int a, b; float size; uint32_t pad; };
@@ -86,11 +87,11 @@ struct TreeBuild {
         { alignas(16) float d[4]; _mm_store_ps(d, _mm_sub_ps(m.hi, m.lo)); m.size = _mm256_cvtss_f32(length(_mm256_set1_ps(d[0]), _mm256_set1_ps(d[1]), _mm256_set1_ps(d[2]))); }
         a.parent = b.parent = true;
         if (!dry) {
-            ctx->gpr[3] = 0x70; ctx->gpr[4] = B + 0x34; ctx->lr = 0x0038D094; { const uint64_t t = __rdtsc(); call(func_00362410, 0xB0 + 0xB0); mark(3, t); } const uint32_t e = m.ea = (uint32_t)ctx->gpr[3];
+            ctx->gpr[3] = 0x70; ctx->gpr[4] = B + 0x34; ctx->lr = PGM(0x0038D094); { const uint64_t t = __rdtsc(); call(func_00362410, 0xB0 + 0xB0); mark(3, t); } const uint32_t e = m.ea = (uint32_t)ctx->gpr[3];
             vm_write32(e + 4, 0); vm_write32(e + 0xC, 0); vm_write32(e + 8, 0); vm_write32(a.ea + 4, e); vm_write32(e + 0x60, a.ea); vm_write32(e, 4); vm_write32(e + 0x40, 0xFFFFFFFFu); vm_write32(e + 0x6C, 0); vm_write32(b.ea + 4, e); vm_write32(e + 0x64, b.ea);
             store(e + 0x30, _mm_setzero_ps()); store(e + 0x50, _mm_setzero_ps()); store(e + 0x10, m.lo); store(e + 0x20, m.hi); uint32_t u; memcpy(&u, &m.size, 4); vm_write32(e + 0x68, u);
             const uint32_t it = rd32(rd32((uint32_t)ctx->gpr[2] - 0x79F0) - 0x8000);
-            for (const uint32_t x : { a.ea, b.ea }) { if (rd32(it)) { ctx->gpr[3] = B + 0x14; ctx->gpr[4] = x; ctx->lr = 0x0038D0C8; call(func_004D4460, 0xB0 + 0xB0); } unlink(x); }
+            for (const uint32_t x : { a.ea, b.ea }) { if (rd32(it)) { ctx->gpr[3] = B + 0x14; ctx->gpr[4] = x; ctx->lr = PGM(0x0038D0C8); call(func_004D4460, 0xB0 + 0xB0); } unlink(x); }
             vm_write32(B + 0x1C, (uint32_t)act.size() - 2);
         }
         gone(p.a); gone(p.b); nd.push_back(m); made.push_back((int)nd.size() - 1); add((int)nd.size() - 1);
@@ -106,7 +107,7 @@ struct TreeBuild {
         return true;
     }
     void sort() { const uint32_t n = rd32(B + 8) - first; if (!dry && (int32_t)rd32(B + 0x6C) > 0) vm_write32(B + 0x6C, rd32(B + 0x6C) - 1);
-        ctx->gpr[3] = rd32(B + 4) + first * 4; ctx->gpr[4] = n; ctx->gpr[5] = 4; ctx->gpr[6] = rd32(rd32((uint32_t)ctx->gpr[2] - 0x79F0) - 0x7F50); ctx->lr = 0x0038D2BC; call(func_0044A5A8, 0xB0); }
+        ctx->gpr[3] = rd32(B + 4) + first * 4; ctx->gpr[4] = n; ctx->gpr[5] = 4; ctx->gpr[6] = rd32(rd32((uint32_t)ctx->gpr[2] - 0x79F0) - 0x7F50); ctx->lr = PGM(0x0038D2BC); call(func_0044A5A8, 0xB0); }
     /* the leaves are sorted; the last node made, or the only leaf, or -1 */
     int run() { leaves(); if (!dry) vm_write32(B + 0x1C, 0); return queue(); }
     int queue()
@@ -168,7 +169,7 @@ struct TreeBuild {
     void write(int top)
     {
         for (const int i : made) {
-            Node& m = nd[(size_t)i]; ctx->gpr[3] = 0x70; ctx->gpr[4] = B + 0x34; ctx->lr = 0x0038D094; call(func_00362410, 0xB0 + 0xB0); const uint32_t e = m.ea = (uint32_t)ctx->gpr[3], a = nd[(size_t)m.a].ea, b = nd[(size_t)m.b].ea;
+            Node& m = nd[(size_t)i]; ctx->gpr[3] = 0x70; ctx->gpr[4] = B + 0x34; ctx->lr = PGM(0x0038D094); call(func_00362410, 0xB0 + 0xB0); const uint32_t e = m.ea = (uint32_t)ctx->gpr[3], a = nd[(size_t)m.a].ea, b = nd[(size_t)m.b].ea;
             const __m128 z = _mm_setzero_ps(); store(e, _mm_castsi128_ps(_mm_setr_epi32(4, 0, 0, 0))); store(e + 0x10, m.lo); store(e + 0x20, m.hi); store(e + 0x30, z); vm_write32(e + 0x40, 0xFFFFFFFFu); store(e + 0x50, z);
             uint32_t u; memcpy(&u, &m.size, 4); store(e + 0x60, _mm_castsi128_ps(_mm_setr_epi32((int)a, (int)b, (int)u, 0))); vm_write32(a + 4, e); vm_write32(b + 4, e);
         }
