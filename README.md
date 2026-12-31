@@ -5,7 +5,7 @@
 > Forks are not supported, and bugs from forks won't be fixed.
 
 An unofficial native Windows port of **inFamous** (PlayStation 3, 2009, European
-releases `BCES00220` and `BCES00609`, or US release `BCUS98119`). The game's PowerPC (PPU) and SPU code is statically
+releases `BCES00220`, `BCES00591` and `BCES00609`, or US release `BCUS98119`). The game's PowerPC (PPU) and SPU code is statically
 recompiled to x86-64 C/C++ with [ps3recomp](https://github.com/sp00nznet/ps3recomp),
 so it runs as a normal Windows program rather than under an emulator.
 
@@ -123,7 +123,7 @@ An install from an older Setup updates the same way; the first time, it regenera
 
 ## Requirements
 
-- Your own inFamous disc dump: the European release (`BCES00220` or `BCES00609`) or the US release (`BCUS98119`, disc
+- Your own inFamous disc dump: the European release (`BCES00220`, `BCES00591` or `BCES00609`) or the US release (`BCUS98119`, disc
   versions 1.00 and 2.00). The US release has been tested less.
 - Windows 10 or 11 (64-bit) and a GPU with Direct3D 12 support.
 - A CPU with AVX2: Intel Core since 2013 or any AMD Ryzen. Many Pentium and Celeron models do not have it. Without AVX2 (SSE4.1 is

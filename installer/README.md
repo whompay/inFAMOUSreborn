@@ -17,7 +17,7 @@ cargo build --release
 
 You need:
 
-* **Your inFamous disc dump**: the folder that contains `PS3_GAME` (European release, BCES00220 or BCES00609, or US release, BCUS98119).
+* **Your inFamous disc dump**: the folder that contains `PS3_GAME` (European release, BCES00220, BCES00591 or BCES00609, or US release, BCUS98119).
 * **Python 3.10+** from python.org, with "Add python.exe to PATH" ticked.
 * **Visual Studio Build Tools** (2022 or 2026) with the *Desktop development with C++* workload and the
   *C++ Clang Compiler for Windows* component.
