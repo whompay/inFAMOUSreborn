@@ -6247,6 +6247,31 @@ static u32 tex_csum_faces(const u8* base, u32 nbytes, u32 face_stride)
     return h;
 }
 
+/* tex_more: what tex_csum leaves out of a large compressed picture. Its step (nbytes / 1024) is a multiple of the block
+ * size from 16 KB (BC2/BC3) or 8 KB (BC1) on, so it reads the first four bytes of a block every time: in BC2/BC3 only
+ * ALPHA bytes. Two pictures with the same alpha got the same checksum: the opening's red storm sky (skybox_jbintro)
+ * loads over the night sky (skybox_predawn), same address, size and format, alpha 0 in both -> the blue sky stayed.
+ * This is a second value over the rest of the same blocks (colours, indices), used only to notice a change; the first
+ * one stays as it is because icon, map and mod files identify their pictures by it. TEX_MORE=0 = off. */
+static __declspec(noinline) u32 tex_more(const u8* base, u32 nbytes, u32 face_stride, u32 basef)
+{
+    static int on = -1;
+    if (on < 0) { const char* e = getenv("TEX_MORE"); on = !(e && *e == '0');
+        fprintf(stderr, "[TEX_MORE] second checksum over the colours of large compressed textures: %s%c", on ? "ON" : "off", 10); }
+    const u32 step = nbytes > 4096u ? nbytes / 1024u : 4u;
+    if (!on || basef < 0x86u || basef > 0x88u || step <= 4u) return 0u;
+    const u32 blk = basef == 0x86u ? 8u : 16u, faces = face_stride ? 6u : 1u; u32 h = 2166136261u;
+    for (u32 f = 0; f < faces; f++) {
+        const u8* const p = base + (size_t)f * face_stride;
+        if (blk == 8u) for (u32 i = 0; i + 8u <= nbytes; i += step) {
+            u64 a; memcpy(&a, p + (i & ~7u), 8); a *= 0x9E3779B97F4A7C15ull; h = (h ^ (u32)(a >> 32)) * 16777619u; }
+        else for (u32 i = 0; i + 16u <= nbytes; i += step) {
+            u64 a, b; memcpy(&a, p + (i & ~15u), 8); memcpy(&b, p + (i & ~15u) + 8, 8);
+            a = a * 0x9E3779B97F4A7C15ull + b * 0xC2B2AE3D27D4EB4Full; h = (h ^ (u32)(a >> 32) ^ (u32)a) * 16777619u; }
+    }
+    return h;
+}
+
 /* v227A TEX_ASSOC: vp_upload_tex_slot used one hash hint for each of 8192
  * buckets.  A collision did not merely cost another probe: it fell back to a
  * cache-cold linear walk over all 4096 VPTexSlot records.  City traversal has
@@ -6756,6 +6781,7 @@ static u32* s_tww_pg = NULL;                        /* per 4 KB guest page: gene
 static volatile LONG s_tww_g = 2, s_tww_all = 2;    /* newest completed poll; every page counts as written as of s_tww_all */
 static u32 s_tww_vgen[VP_TEX_SLOTS];       /* the slot's checksum covers writes reported by polls < vgen (0 = none) */
 static u32 s_tww_raw[VP_TEX_SLOTS];        /* that checksum (raw, before the KBM-icon xor) */
+static u32 s_tex_more[VP_TEX_SLOTS];       /* tex_more of the slot's picture as uploaded */
 /* the pages polled: those of the tracked slots' textures, refcounted per page, and a bitmap of them for the poll */
 static u16* s_tww_ref = NULL;
 static volatile u64* s_tww_bits = NULL;    /* 1 bit per 4 KB guest page: s_tww_ref > 0 */
@@ -7340,7 +7366,7 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
              * 16x denser than the general case, which looks at only 1024 words
              * -- one per 900 bytes of a 1280x720 plane -- and can miss a frame
              * that changed little, showing a stale picture. */
-            u32 cs;
+            u32 cs, more = s_tex_more[i];
             if (tex_csum_skip()) { if (s_tww_on > 0) tww_track(i, c->off, (basef == 0x81 || !face_stride) ? nb : 5u * face_stride + nb);
                                    c->used = 1; c->lru = s_tex_frame; tex_assoc_note(hh, i, assoc); return i; }   /* local test knob */
             if (s_tww_on > 0) {   /* local TEX_WW: no page written since the last checksum -> that checksum */
@@ -7352,16 +7378,19 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
                     const u32 G = tww_gen();
                     cs = (basef == 0x81) ? tex_csum_dense(vm_base + c->off, nb)
                                          : tex_csum_faces(vm_base + c->off, nb, face_stride);
-                    if (clean) { s_tww_clean++; s_tww_checked++; if (cs != s_tww_raw[i]) tww_miss(c->off, span, G); }
+                    more = tex_more(vm_base + c->off, nb, face_stride, basef);
+                    if (clean) { s_tww_clean++; s_tww_checked++; if ((cs ^ s_tww_raw[i]) | (more ^ s_tex_more[i])) tww_miss(c->off, span, G); }
                     else s_tww_dirty++;
                     tww_note(i, c->off, span, cs, G);
                     QueryPerformanceCounter(&q1); s_tww_dirty_ms += tww_qms(q0, q1);
                 }
-            } else
+            } else {
+            more = tex_more(vm_base + c->off, nb, face_stride, basef);
             if (!tcs_take(i, c->off, nb, face_stride, basef == 0x81, &cs))   /* v228 TEXCS: precomputed this frame? */
                 cs = (basef == 0x81) ? tex_csum_dense(vm_base + c->off, nb)
                                      : tex_csum_faces(vm_base + c->off, nb, face_stride);
-            cs ^= pic_key(_kg_k, w, h, basef, cube, cs);   /* v193: KBM icons are a different image; local: so is a mod's */
+            }
+            cs ^= pic_key(_kg_k, w, h, basef, cube, cs) ^ more;   /* v193: KBM icons are a different image; local: so is a mod's */
             if (cs == c->csum) { c->used = 1; c->lru = s_tex_frame; tex_assoc_note(hh, i, assoc); return i; }
             slot = i; break;                      /* stale: fall through and redo */
         }
@@ -7525,6 +7554,8 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
     VPTexSlot* t = &s_d3d.vp_tex[slot];
     if (slot >= 0 && slot < VP_TEX_SLOTS) s_tww_vgen[slot] = 0;   /* local TEX_WW: being replaced; re-noted below */
     const u32 tww_g0 = (s_tww_on > 0) ? tww_gen() : 0;   /* local TEX_WW: the poll before this upload's reads */
+    const u32 more0 = tex_more(vm_base + off, dxt ? (blkrow * blkrows) : 0u, face_stride, basef);   /* before the copy: a write during it differs later */
+    s_tex_more[slot] = more0;
     /* The upload buffer's rows hold the DECODED image, so they are sized from
      * dst_row_bytes -- w * bpp is the source row, which is narrower for any
      * format rsx_texture_decode unpacks. */
@@ -8110,7 +8141,7 @@ static int vp_upload_tex_slot_impl(u32 off, u32 w, u32 h, u32 fmt, int cube, u32
       t->csum = ((fmt & 0x9F) == 0x81) ? tex_csum_dense(vm_base + off, nb)
                                        : tex_csum_faces(vm_base + off, nb, face_stride);
       if (s_tww_on > 0) tww_note(slot, off, ((fmt & 0x9F) == 0x81 || !face_stride) ? nb : 5u * face_stride + nb, t->csum, tww_g0);   /* local TEX_WW */
-      t->csum ^= _kg_k && kg_hit(w, h, basef, cube, t->csum) ? KG_CSUM_KBM : _pmi ? pm_key(_pmi) : _pii ? pi_key(_pii) : 0u; }   /* v193: same rule as the bind check; the mod as decided for this upload */
+      t->csum ^= _kg_k && kg_hit(w, h, basef, cube, t->csum) ? KG_CSUM_KBM : _pmi ? pm_key(_pmi) : _pii ? pi_key(_pii) : 0u; t->csum ^= more0; }   /* v193: same rule as the bind check; the mod as decided for this upload */
     #undef TEX_CSUM
     return slot;
 }
